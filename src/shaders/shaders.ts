@@ -40,6 +40,7 @@ function evalShaderRaw(raw: string) {
 }
 
 const commonSrc: string = evalShaderRaw(commonRaw);
+console.log(commonSrc);
 
 function processShaderRaw(raw: string) {
     return commonSrc + evalShaderRaw(raw);
