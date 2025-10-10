@@ -66,7 +66,7 @@ export class Camera {
         }
     }
 
-    private rotateCamera(dx: number, dy: number) {
+    private rotateCamera(dx: number, dy: number) { 
         this.yaw += dx;
         this.pitch -= dy;
 
