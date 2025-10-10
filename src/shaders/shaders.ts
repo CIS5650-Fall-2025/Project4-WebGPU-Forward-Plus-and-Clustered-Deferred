@@ -35,6 +35,8 @@ export const constants = {
 
 // =================================
 
+console.log(constants);
+
 function evalShaderRaw(raw: string) {
     return eval('`' + raw.replaceAll('${', '${constants.') + '`');
 }
