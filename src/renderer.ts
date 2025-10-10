@@ -51,6 +51,7 @@ export async function initWebGPU() {
     });
 
     console.log("WebGPU init successsful");
+    console.log("=======================");
 
     modelBindGroupLayout = device.createBindGroupLayout({
         label: "model bind group layout",
