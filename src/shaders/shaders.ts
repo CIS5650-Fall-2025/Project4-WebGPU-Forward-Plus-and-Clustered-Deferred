@@ -36,11 +36,12 @@ export const constants = {
 // =================================
 
 function evalShaderRaw(raw: string) {
+    console.log(raw);
+    console.log(constants.lightRadius);
     return eval('`' + raw.replaceAll('${', '${constants.') + '`');
 }
 
 const commonSrc: string = evalShaderRaw(commonRaw);
-console.log(commonSrc);
 
 function processShaderRaw(raw: string) {
     return commonSrc + evalShaderRaw(raw);
