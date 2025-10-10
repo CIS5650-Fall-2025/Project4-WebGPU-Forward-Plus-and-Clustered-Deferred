@@ -35,9 +35,9 @@ export const constants = {
 
 // =================================
 
+console.log(constants);
+
 function evalShaderRaw(raw: string) {
-    console.log(raw);
-    console.log(constants.lightRadius);
     return eval('`' + raw.replaceAll('${', '${constants.') + '`');
 }
 
