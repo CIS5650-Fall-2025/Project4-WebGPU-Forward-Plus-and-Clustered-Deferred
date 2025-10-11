@@ -31,6 +31,11 @@ export const constants = {
     moveLightsWorkgroupSize: 128,
 
     lightRadius: 2,
+    
+    xSlices: 16,
+    ySlices: 9,
+    zSlices: 24,
+    maxLightsPerCluster: 1024,    
 };
 
 // =================================
