@@ -15,7 +15,7 @@ WebGL Forward+ and Clustered Deferred Shading
 
 ![](img/screenshot.png)
 
-### Demo Video
+### Demo GIF
 
 ![](img/video.gif)
 
