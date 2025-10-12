@@ -16,6 +16,9 @@ import clusteredDeferredFullscreenFragRaw from './clustered_deferred_fullscreen.
 import moveLightsComputeRaw from './move_lights.cs.wgsl?raw';
 import clusteringComputeRaw from './clustering.cs.wgsl?raw';
 
+import blurComputeRaw from './blur.cs.wgsl?raw';
+import blitToCanvasRaw from './blitToCanvas.fs.wgsl?raw';
+
 // CONSTANTS (for use in shaders)
 // =================================
 
@@ -30,10 +33,19 @@ export const constants = {
 
     moveLightsWorkgroupSize: 128,
 
-    lightRadius: 2
+    lightRadius: 2,
+    
+    xSlices: 16,
+    ySlices: 9,
+    zSlices: 24,
+    maxLightsPerCluster: 1024,    
+
+    blurRadius: 20,
 };
 
 // =================================
+
+console.log(constants);
 
 function evalShaderRaw(raw: string) {
     return eval('`' + raw.replaceAll('${', '${constants.') + '`');
@@ -56,3 +68,6 @@ export const clusteredDeferredFullscreenFragSrc: string = processShaderRaw(clust
 
 export const moveLightsComputeSrc: string = processShaderRaw(moveLightsComputeRaw);
 export const clusteringComputeSrc: string = processShaderRaw(clusteringComputeRaw);
+
+export const blurComputeSrc: string = processShaderRaw(blurComputeRaw);
+export const blitToCanvasFragSrc: string = processShaderRaw(blitToCanvasRaw);
