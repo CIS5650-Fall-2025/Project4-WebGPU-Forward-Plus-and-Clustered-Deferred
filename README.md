@@ -17,14 +17,7 @@ WebGL Forward+ and Clustered Deferred Shading
 
 ### Demo Video
 
-<video
-  src="img/video.mp4"
-  controls
-  playsinline
-  muted
-  preload="metadata"
-  style="max-width:100%; height:auto;">
-</video>
+![](img/video.mp4)
 
 ### Project Description
 
