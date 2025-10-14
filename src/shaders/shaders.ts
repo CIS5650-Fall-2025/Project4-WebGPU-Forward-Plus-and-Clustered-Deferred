@@ -1,20 +1,23 @@
 // CHECKITOUT: this file loads all the shaders and preprocesses them with some common code
 
-import { Camera } from '../stage/camera';
+import { Camera } from "../stage/camera";
 
-import commonRaw from './common.wgsl?raw';
+import commonRaw from "./common.wgsl?raw";
 
-import naiveVertRaw from './naive.vs.wgsl?raw';
-import naiveFragRaw from './naive.fs.wgsl?raw';
+import naiveVertRaw from "./naive.vs.wgsl?raw";
+import naiveFragRaw from "./naive.fs.wgsl?raw";
 
-import forwardPlusFragRaw from './forward_plus.fs.wgsl?raw';
+import forwardPlusFragRaw from "./forward_plus.fs.wgsl?raw";
 
-import clusteredDeferredFragRaw from './clustered_deferred.fs.wgsl?raw';
-import clusteredDeferredFullscreenVertRaw from './clustered_deferred_fullscreen.vs.wgsl?raw';
-import clusteredDeferredFullscreenFragRaw from './clustered_deferred_fullscreen.fs.wgsl?raw';
+import clusteredDeferredFragRaw from "./clustered_deferred.fs.wgsl?raw";
+import clusteredDeferredFullscreenVertRaw from "./clustered_deferred_fullscreen.vs.wgsl?raw";
+import clusteredDeferredFullscreenFragRaw from "./clustered_deferred_fullscreen.fs.wgsl?raw";
 
-import moveLightsComputeRaw from './move_lights.cs.wgsl?raw';
-import clusteringComputeRaw from './clustering.cs.wgsl?raw';
+import clusteredDeferredFragOptimizedRaw from "./clustered_deferred_optimized.fs.wgsl?raw";
+import clusteredDeferredFullscreenFragOptimizedRaw from "./clustered_deferred_fullscreen_optimized.fs.wgsl?raw";
+
+import moveLightsComputeRaw from "./move_lights.cs.wgsl?raw";
+import clusteringComputeRaw from "./clustering.cs.wgsl?raw";
 
 // CONSTANTS (for use in shaders)
 // =================================
@@ -27,16 +30,23 @@ export const constants = {
     bindGroup_scene: 0,
     bindGroup_model: 1,
     bindGroup_material: 2,
+    bindGroup_clusteredlights: 3,
 
     moveLightsWorkgroupSize: 128,
+    clusterLightsWorkgroupSize: 128,
 
-    lightRadius: 2
+    lightRadius: 2,
+    clusterSize: 64,
+    numClustersZ: 16,
+    numLightsPerCluster: 1024,
+    clusterNear: 0.01,
+    clusterFar: 25.0,
 };
-
+console.log(constants);
 // =================================
 
 function evalShaderRaw(raw: string) {
-    return eval('`' + raw.replaceAll('${', '${constants.') + '`');
+    return eval("`" + raw.replaceAll("${", "${constants.") + "`");
 }
 
 const commonSrc: string = evalShaderRaw(commonRaw);
@@ -50,9 +60,23 @@ export const naiveFragSrc: string = processShaderRaw(naiveFragRaw);
 
 export const forwardPlusFragSrc: string = processShaderRaw(forwardPlusFragRaw);
 
-export const clusteredDeferredFragSrc: string = processShaderRaw(clusteredDeferredFragRaw);
-export const clusteredDeferredFullscreenVertSrc: string = processShaderRaw(clusteredDeferredFullscreenVertRaw);
-export const clusteredDeferredFullscreenFragSrc: string = processShaderRaw(clusteredDeferredFullscreenFragRaw);
+export const clusteredDeferredFragSrc: string = processShaderRaw(
+    clusteredDeferredFragRaw
+);
+export const clusteredDeferredFullscreenVertSrc: string = processShaderRaw(
+    clusteredDeferredFullscreenVertRaw
+);
+export const clusteredDeferredFullscreenFragSrc: string = processShaderRaw(
+    clusteredDeferredFullscreenFragRaw
+);
 
-export const moveLightsComputeSrc: string = processShaderRaw(moveLightsComputeRaw);
-export const clusteringComputeSrc: string = processShaderRaw(clusteringComputeRaw);
+export const clusteredDeferredFragOptimizedSrc: string = processShaderRaw(
+    clusteredDeferredFragOptimizedRaw
+);
+export const clusteredDeferredFullscreenFragOptimizedSrc: string =
+    processShaderRaw(clusteredDeferredFullscreenFragOptimizedRaw);
+
+export const moveLightsComputeSrc: string =
+    processShaderRaw(moveLightsComputeRaw);
+export const clusteringComputeSrc: string =
+    processShaderRaw(clusteringComputeRaw);

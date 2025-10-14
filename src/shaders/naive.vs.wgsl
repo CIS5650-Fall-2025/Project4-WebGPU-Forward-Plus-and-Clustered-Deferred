@@ -3,6 +3,8 @@
 // TODO-1.3: add a uniform variable here for camera uniforms (of type CameraUniforms)
 // make sure to use ${bindGroup_scene} for the group
 
+@group(${bindGroup_scene}) @binding(0) var<uniform> camUniforms: CameraUniforms;
+
 @group(${bindGroup_model}) @binding(0) var<uniform> modelMat: mat4x4f;
 
 struct VertexInput
@@ -17,18 +19,26 @@ struct VertexOutput
     @builtin(position) fragPos: vec4f,
     @location(0) pos: vec3f,
     @location(1) nor: vec3f,
-    @location(2) uv: vec2f
+    @location(2) uv: vec2f,
+    @location(3) viewPos: vec3f,
 }
 
 @vertex
 fn main(in: VertexInput) -> VertexOutput
 {
     let modelPos = modelMat * vec4(in.pos, 1);
+    let viewPos = camUniforms.viewMat * modelPos;
+    let modelMat3 : mat3x3f = mat3x3f(
+        modelMat[0].xyz,
+        modelMat[1].xyz,
+        modelMat[2].xyz
+    );
 
     var out: VertexOutput;
-    out.fragPos = ??? * modelPos; // TODO-1.3: replace ??? with the view proj mat from your CameraUniforms uniform variable
+    out.fragPos = camUniforms.viewProjMat * modelPos; // TODO-1.3: replace ??? with the view proj mat from your CameraUniforms uniform variable
     out.pos = modelPos.xyz / modelPos.w;
-    out.nor = in.nor;
+    out.nor = modelMat3 * in.nor;
     out.uv = in.uv;
+    out.viewPos = viewPos.xyz / viewPos.w;
     return out;
 }
