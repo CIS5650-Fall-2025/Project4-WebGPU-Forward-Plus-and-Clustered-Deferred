@@ -13,6 +13,9 @@ import clusteredDeferredFragRaw from './clustered_deferred.fs.wgsl?raw';
 import clusteredDeferredFullscreenVertRaw from './clustered_deferred_fullscreen.vs.wgsl?raw';
 import clusteredDeferredFullscreenFragRaw from './clustered_deferred_fullscreen.fs.wgsl?raw';
 
+// Toon shader.
+import clusteredDeferredToonRaw from './clustered_deferred_toon.fs.wgsl?raw';
+
 import moveLightsComputeRaw from './move_lights.cs.wgsl?raw';
 import clusteringComputeRaw from './clustering.cs.wgsl?raw';
 
@@ -26,16 +29,30 @@ import clusteringComputeRaw from './clustering.cs.wgsl?raw';
 export const constants = {
     bindGroup_scene: 0,
     bindGroup_model: 1,
+    bindGroup_textures: 1,
     bindGroup_material: 2,
 
     moveLightsWorkgroupSize: 128,
 
-    lightRadius: 2
+    lightRadius: 2,
+
+    computeClustersWorkgroupSize: [8, 8, 4],
+    clusterDims: [16, 16, 16],
+    maxLightsInCluster: 512
 };
+
+// Keep lightRadius alive for eval (prevents tree-shaking)
+void constants.lightRadius;
 
 // =================================
 
+// function evalShaderRaw(raw: string) {
+//     return eval('`' + raw.replaceAll('${', '${constants.') + '`');
+// }
+
 function evalShaderRaw(raw: string) {
+    // replace lightRadius at build time
+    raw = raw.replace(/\$\{lightRadius\}/g, constants.lightRadius.toString());
     return eval('`' + raw.replaceAll('${', '${constants.') + '`');
 }
 
@@ -53,6 +70,8 @@ export const forwardPlusFragSrc: string = processShaderRaw(forwardPlusFragRaw);
 export const clusteredDeferredFragSrc: string = processShaderRaw(clusteredDeferredFragRaw);
 export const clusteredDeferredFullscreenVertSrc: string = processShaderRaw(clusteredDeferredFullscreenVertRaw);
 export const clusteredDeferredFullscreenFragSrc: string = processShaderRaw(clusteredDeferredFullscreenFragRaw);
+
+export const clusteredDeferredToonSrc: string = processShaderRaw(clusteredDeferredToonRaw);
 
 export const moveLightsComputeSrc: string = processShaderRaw(moveLightsComputeRaw);
 export const clusteringComputeSrc: string = processShaderRaw(clusteringComputeRaw);
