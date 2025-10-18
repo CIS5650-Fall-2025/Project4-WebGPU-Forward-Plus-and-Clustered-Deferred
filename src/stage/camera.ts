@@ -3,14 +3,37 @@ import { toRadians } from "../math_util";
 import { device, canvas, fovYDegrees, aspectRatio } from "../renderer";
 
 class CameraUniforms {
-    readonly buffer = new ArrayBuffer(16 * 4);
+                        // 4x4 mat * sizeof(float) * 2 of them + 4 * sizeof(float) + 0 padding
+    readonly buffer = new ArrayBuffer(16 * 4 * 2                + 4 * 4);
     private readonly floatView = new Float32Array(this.buffer);
 
     set viewProjMat(mat: Float32Array) {
         // TODO-1.1: set the first 16 elements of `this.floatView` to the input `mat`
+        this.floatView.set(mat, 0);
+    }
+    
+    // TODO-2: add extra functions to set values needed for light clustering here
+    set viewMat(mat: Float32Array) {
+        this.floatView.set(mat, 16);
     }
 
-    // TODO-2: add extra functions to set values needed for light clustering here
+    set aspectRatio(ar: Float32Array) {
+        this.floatView.set(ar, 32);
+    }
+
+    set fov(fov: Float32Array) {
+        this.floatView.set(fov, 33);
+    }
+
+    set nearPlane(nearPlane: Float32Array) {
+        this.floatView.set(nearPlane, 34);
+    }
+
+    set farPlane(farPlane: Float32Array) {
+        this.floatView.set(farPlane, 35);
+    }
+    
+
 }
 
 export class Camera {
@@ -38,6 +61,11 @@ export class Camera {
         // check `lights.ts` for examples of using `device.createBuffer()`
         //
         // note that you can add more variables (e.g. inverse proj matrix) to this buffer in later parts of the assignment
+        this.uniformsBuffer = device.createBuffer({
+            label: "camera uniform buffer",
+            size: this.uniforms.buffer.byteLength,
+            usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST
+        });
 
         this.projMat = mat4.perspective(toRadians(fovYDegrees), aspectRatio, Camera.nearPlane, Camera.farPlane);
 
@@ -70,6 +98,7 @@ export class Camera {
             this.pitch = -89;
         }
 
+        // default foward is x vector?
         const front = mat4.create();
         front[0] = Math.cos(toRadians(this.yaw)) * Math.cos(toRadians(this.pitch));
         front[1] = Math.sin(toRadians(this.pitch));
@@ -129,10 +158,16 @@ export class Camera {
         const viewMat = mat4.lookAt(this.cameraPos, lookPos, [0, 1, 0]);
         const viewProjMat = mat4.mul(this.projMat, viewMat);
         // TODO-1.1: set `this.uniforms.viewProjMat` to the newly calculated view proj mat
-
+        this.uniforms.viewProjMat = viewProjMat;
         // TODO-2: write to extra buffers needed for light clustering here
+        this.uniforms.viewMat = viewMat;
+        this.uniforms.aspectRatio = new Float32Array([aspectRatio]);
+        this.uniforms.fov = new Float32Array([toRadians(fovYDegrees)])
+        this.uniforms.nearPlane = new Float32Array([Camera.nearPlane]);
+        this.uniforms.farPlane = new Float32Array([20]); // TODO: Hard code far plane for scenes here.
 
         // TODO-1.1: upload `this.uniforms.buffer` (host side) to `this.uniformsBuffer` (device side)
         // check `lights.ts` for examples of using `device.queue.writeBuffer()`
+        device.queue.writeBuffer(this.uniformsBuffer, 0, this.uniforms.buffer);
     }
 }
