@@ -30,13 +30,38 @@ export const constants = {
 
     moveLightsWorkgroupSize: 128,
 
-    lightRadius: 2
+    lightRadius: 2,
+
+    maxLightsPerCluster: 1024,
+    nearPlane: 0.1,
+    farPlane: 1000.0,
+
+    clusterDimX: 12,
+    clusterDimY: 6,
+    clusterDimZ: 12,
+    clusterWorkgroupSizeX: 8,
+    clusterWorkgroupSizeY: 4,
+    clusterWorkgroupSizeZ: 4,
+
+    clusterWorkgroupSize: 128
+
 };
 
 // =================================
 
+// function evalShaderRaw(raw: string) {
+//     return eval('`' + raw.replaceAll('${', '${constants.') + '`');
+// }
+
 function evalShaderRaw(raw: string) {
-    return eval('`' + raw.replaceAll('${', '${constants.') + '`');
+    return raw.replace(/\$\{(\w+)\}/g, (_, name) => {
+        const value = (constants as any)[name];
+        if (value === undefined) {
+            console.warn(`⚠️ Shader constant '${name}' not found`);
+            return '0'; // or throw an error
+        }
+        return value.toString();
+    });
 }
 
 const commonSrc: string = evalShaderRaw(commonRaw);
