@@ -111,6 +111,8 @@ export abstract class Renderer {
     private prevTime: number = 0;
     private frameRequestId: number;
 
+    protected bloomEnabled: boolean = false;
+
     constructor(stage: Stage) {
         this.scene = stage.scene;
         this.lights = stage.lights;
@@ -122,6 +124,11 @@ export abstract class Renderer {
 
     stop(): void {
         cancelAnimationFrame(this.frameRequestId);
+        //clearTimeout(this.frameRequestId);
+    }
+
+    setBloomEnabled(enabled: boolean): void {
+        this.bloomEnabled = enabled;
     }
 
     protected abstract draw(): void;
