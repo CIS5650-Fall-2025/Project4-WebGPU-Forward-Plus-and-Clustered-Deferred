@@ -15,31 +15,56 @@ export class Lights {
 
     numLights = 500;
     static readonly maxNumLights = 5000;
-    static readonly numFloatsPerLight = 8; // vec3f is aligned at 16 byte boundaries
-
+    static readonly numFloatsPerLight = 8;
     static readonly lightIntensity = 0.1;
 
+    static readonly LIGHT_BYTES = 32;
+    static readonly LIGHTSET_HDR_BYTES = 16;
+    static readonly MAX = shaders.constants.maxNumLightPerCluster;
+    static readonly CLUSTER_STRIDE_BYTES = (1 /* numLights */ + 3 /* padding 8*/ + Lights.MAX ) * 4; // 16 + 4*MAX
+    static readonly numClusters = shaders.constants.clusterCount;
+
+    // Total sizes
+    static readonly lightSetSizeBytes =
+        Lights.LIGHTSET_HDR_BYTES + Lights.maxNumLights * Lights.LIGHT_BYTES;
+
+    static readonly clusterSetSizeBytes =
+        Lights.numClusters * Lights.CLUSTER_STRIDE_BYTES;
+
+    // lights storage
     lightsArray = new Float32Array(Lights.maxNumLights * Lights.numFloatsPerLight);
     lightSetStorageBuffer: GPUBuffer;
+
+    // clusters storage 
+    clusterSetStorageBuffer: GPUBuffer;
 
     timeUniformBuffer: GPUBuffer;
 
     moveLightsComputeBindGroupLayout: GPUBindGroupLayout;
     moveLightsComputeBindGroup: GPUBindGroup;
     moveLightsComputePipeline: GPUComputePipeline;
+    
+    clusterComputeBindGroupLayout: GPUBindGroupLayout; 
+    clusterComputeBindGroup: GPUBindGroup; 
+    clusterComputePipeline: GPUComputePipeline; 
 
     // TODO-2: add layouts, pipelines, textures, etc. needed for light clustering here
-
     constructor(camera: Camera) {
         this.camera = camera;
 
         this.lightSetStorageBuffer = device.createBuffer({
             label: "lights",
-            size: 16 + this.lightsArray.byteLength, // 16 for numLights + padding
+            size: Lights.lightSetSizeBytes, // 16 for numLights + padding
             usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST
         });
         this.populateLightsBuffer();
         this.updateLightSetUniformNumLights();
+
+        this.clusterSetStorageBuffer = device.createBuffer({
+            label: "clusters",
+            size: Lights.clusterSetSizeBytes,          // IMPORTANT: includes per-cluster padding
+            usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST
+        });
 
         this.timeUniformBuffer = device.createBuffer({
             label: "time uniform",
@@ -92,8 +117,62 @@ export class Lights {
                 entryPoint: "main"
             }
         });
+        
+        this.clusterComputeBindGroupLayout = device.createBindGroupLayout({
+            label: "cluster compute bind group layout",
+            entries: [
+                { // clusters
+                    binding: 0,
+                    visibility: GPUShaderStage.COMPUTE,
+                    buffer: { type: "storage" }
+                },
+                { // lights
+                    binding: 1,
+                    visibility: GPUShaderStage.COMPUTE,
+                    buffer: { type: "read-only-storage" }
+                },
+                { // camera
+                    binding: 2, 
+                    visibility: GPUShaderStage.COMPUTE, 
+                    buffer: {type: "uniform"}
+                }
+            ]
+        });
 
-        // TODO-2: initialize layouts, pipelines, textures, etc. needed for light clustering here
+        this.clusterComputeBindGroup = device.createBindGroup({
+            label: "cluster compute bind group",
+            layout: this.clusterComputeBindGroupLayout,
+            entries: [
+                {
+                    binding: 0,
+                    resource: { buffer: this.clusterSetStorageBuffer }
+                },
+                {
+                    binding: 1, 
+                    resource: { buffer: this.lightSetStorageBuffer}
+                },
+                {
+                    binding: 2, 
+                    resource: { buffer: this.camera.uniformsBuffer}
+                }
+            ]
+        });
+
+        this.clusterComputePipeline = device.createComputePipeline({
+            label: "cluster compute pipeline",
+            layout: device.createPipelineLayout({
+                label: "cluster compute compute pipeline layout",
+                bindGroupLayouts: [ this.clusterComputeBindGroupLayout ]
+            }),
+            compute: {
+                module: device.createShaderModule({
+                    label: "cluster compute shader",
+                    code: shaders.clusteringComputeSrc
+                }),
+                entryPoint: "main"
+            }
+        });
+
     }
 
     private populateLightsBuffer() {
@@ -110,9 +189,16 @@ export class Lights {
         device.queue.writeBuffer(this.lightSetStorageBuffer, 0, new Uint32Array([this.numLights]));
     }
 
+    // create and run cluster compute pass
     doLightClustering(encoder: GPUCommandEncoder) {
-        // TODO-2: run the light clustering compute pass(es) here
-        // implementing clustering here allows for reusing the code in both Forward+ and Clustered Deferred
+        const computePass = encoder.beginComputePass();
+        computePass.setPipeline(this.clusterComputePipeline);
+        computePass.setBindGroup(shaders.constants.bindGroup_cluster, this.clusterComputeBindGroup); 
+        const clusterWorkgroupCount = Math.ceil(
+            Lights.numClusters / shaders.constants.clusterWorkgroupSize
+        ); 
+        computePass.dispatchWorkgroups(clusterWorkgroupCount);
+        computePass.end();
     }
 
     // CHECKITOUT: this is where the light movement compute shader is dispatched from the host
@@ -121,17 +207,14 @@ export class Lights {
 
         // not using same encoder as render pass so this doesn't interfere with measuring actual rendering performance
         const encoder = device.createCommandEncoder();
-
         const computePass = encoder.beginComputePass();
+
         computePass.setPipeline(this.moveLightsComputePipeline);
-
-        computePass.setBindGroup(0, this.moveLightsComputeBindGroup);
-
-        const workgroupCount = Math.ceil(this.numLights / shaders.constants.moveLightsWorkgroupSize);
-        computePass.dispatchWorkgroups(workgroupCount);
+        computePass.setBindGroup(shaders.constants.bindGroup_moveLights, this.moveLightsComputeBindGroup);
+        const moveLightsWorkgroupCount = Math.ceil(this.numLights / shaders.constants.moveLightsWorkgroupSize);
+        computePass.dispatchWorkgroups(moveLightsWorkgroupCount);
 
         computePass.end();
-
         device.queue.submit([encoder.finish()]);
-    }
+    }   
 }

@@ -1,11 +1,14 @@
 // CHECKITOUT: this file loads all the shaders and preprocesses them with some common code
-
-import { Camera } from '../stage/camera';
-
 import commonRaw from './common.wgsl?raw';
 
 import naiveVertRaw from './naive.vs.wgsl?raw';
 import naiveFragRaw from './naive.fs.wgsl?raw';
+
+import debugNorFragRaw from './debug_nor.fs.wgsl?raw'; 
+import debugAlbedoFragRaw from './debug_albedo.fs.wgsl?raw'; 
+import debugDepthFragRaw from './debug_depth.fs.wgsl?raw'; 
+import debugClusterIdFragRaw from './debug_clusterId.fs.wgsl?raw'; 
+import debugClusterLightFragRaw from './debug_clusterLights.fs.wgsl?raw'
 
 import forwardPlusFragRaw from './forward_plus.fs.wgsl?raw';
 
@@ -24,14 +27,35 @@ import clusteringComputeRaw from './clustering.cs.wgsl?raw';
 // Note that these are declared in a somewhat roundabout way because otherwise minification will drop variables
 // that are unused in host side code.
 export const constants = {
+    // rendering pass bindings
     bindGroup_scene: 0,
     bindGroup_model: 1,
     bindGroup_material: 2,
 
-    moveLightsWorkgroupSize: 128,
+    // move light compute pass bindings
+    bindGroup_moveLights: 0,
 
-    lightRadius: 2
-};
+    // forward+  specific bindgroups
+    bindGroup_cluster: 0, 
+
+    // cluster deferred specific bindgroups 
+    bindGroup_gBuffer: 0, 
+    bindGroup_fullScreen: 0, 
+
+    // compute work group sizes
+    moveLightsWorkgroupSize: 128,
+    clusterWorkgroupSize: 128,
+
+    // light settings
+    lightRadius: 2,
+
+    // cluster settings
+    clusterDimX: 16,  
+    clusterDimY: 10,
+    clusterDimZ: 32,  
+    clusterCount: 5120,
+    maxNumLightPerCluster: 4096
+}
 
 // =================================
 
@@ -46,7 +70,18 @@ function processShaderRaw(raw: string) {
 }
 
 export const naiveVertSrc: string = processShaderRaw(naiveVertRaw);
+
 export const naiveFragSrc: string = processShaderRaw(naiveFragRaw);
+
+export const debugAlbedoFragSrc: string = processShaderRaw(debugAlbedoFragRaw); 
+
+export const debugNorFragSrc: string = processShaderRaw(debugNorFragRaw); 
+
+export const debugDepthFragSrc: string = processShaderRaw(debugDepthFragRaw);
+
+export const debugClusterIdFragSrc: string = processShaderRaw(debugClusterIdFragRaw);
+
+export const debugClusterLightFragSrc: string = processShaderRaw(debugClusterLightFragRaw); 
 
 export const forwardPlusFragSrc: string = processShaderRaw(forwardPlusFragRaw);
 

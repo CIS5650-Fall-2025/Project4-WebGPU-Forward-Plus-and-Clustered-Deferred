@@ -1,16 +1,34 @@
 import { Mat4, mat4, Vec3, vec3 } from "wgpu-matrix";
 import { toRadians } from "../math_util";
 import { device, canvas, fovYDegrees, aspectRatio } from "../renderer";
+import * as shaders from '../shaders/shaders';
 
 class CameraUniforms {
-    readonly buffer = new ArrayBuffer(16 * 4);
+    readonly elemCount = 16; // 4x4 matrix (viewProj and invViewProj)
+    readonly elemByteSize = 4; // float32
+
+    readonly buffer = new ArrayBuffer(3 * this.elemCount * this.elemByteSize);
     private readonly floatView = new Float32Array(this.buffer);
 
     set viewProjMat(mat: Float32Array) {
-        // TODO-1.1: set the first 16 elements of `this.floatView` to the input `mat`
+        for(let i = 0; i < this.elemCount; ++i) {
+            this.floatView[i] = mat[i]; 
+        }
     }
 
-    // TODO-2: add extra functions to set values needed for light clustering here
+    readonly invProjOffset = 16; 
+    set invProjMat(mat: Float32Array) {
+        for (let i = 0; i < this.elemCount; ++i) {
+            this.floatView[this.invProjOffset + i] = mat[i];
+        }
+    }
+
+    readonly viewOffset = 32;
+    set viewMat(mat: Float32Array) {
+        for (let i = 0; i < this.elemCount; ++i) {
+            this.floatView[this.viewOffset + i] = mat[i];
+        }
+    }
 }
 
 export class Camera {
@@ -30,14 +48,18 @@ export class Camera {
     static readonly nearPlane = 0.1;
     static readonly farPlane = 1000;
 
+    static readonly invLog = 1.0 / Math.log(Camera.farPlane / Camera.nearPlane);
+    static readonly sliceA = shaders.constants.clusterDimZ * Camera.invLog;
+    static readonly sliceB = shaders.constants.clusterDimZ * Math.log(Camera.nearPlane) * Camera.invLog;
+
     keys: { [key: string]: boolean } = {};
 
     constructor () {
-        // TODO-1.1: set `this.uniformsBuffer` to a new buffer of size `this.uniforms.buffer.byteLength`
-        // ensure the usage is set to `GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST` since we will be copying to this buffer
-        // check `lights.ts` for examples of using `device.createBuffer()`
-        //
-        // note that you can add more variables (e.g. inverse proj matrix) to this buffer in later parts of the assignment
+        this.uniformsBuffer = device.createBuffer({
+            label: "cameraUniforms",
+            size: this.uniforms.buffer.byteLength + 32, // 32 for zNear/zFar, width/height, sliceA/ sliceB and padding
+            usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST
+        });
 
         this.projMat = mat4.perspective(toRadians(fovYDegrees), aspectRatio, Camera.nearPlane, Camera.farPlane);
 
@@ -128,11 +150,22 @@ export class Camera {
         const lookPos = vec3.add(this.cameraPos, vec3.scale(this.cameraFront, 1));
         const viewMat = mat4.lookAt(this.cameraPos, lookPos, [0, 1, 0]);
         const viewProjMat = mat4.mul(this.projMat, viewMat);
+
         // TODO-1.1: set `this.uniforms.viewProjMat` to the newly calculated view proj mat
+        this.uniforms.viewProjMat = viewProjMat; 
 
         // TODO-2: write to extra buffers needed for light clustering here
+        this.uniforms.invProjMat = mat4.invert(this.projMat);
+        this.uniforms.viewMat = viewMat;
 
         // TODO-1.1: upload `this.uniforms.buffer` (host side) to `this.uniformsBuffer` (device side)
-        // check `lights.ts` for examples of using `device.queue.writeBuffer()`
+        this.updateUniformsBuffer(); 
+    }
+
+    private updateUniformsBuffer() {
+        device.queue.writeBuffer(this.uniformsBuffer, 0,  new Float32Array(this.uniforms.buffer));
+        device.queue.writeBuffer(this.uniformsBuffer, 192, new Float32Array([Camera.nearPlane, Camera.farPlane]));
+        device.queue.writeBuffer(this.uniformsBuffer, 200, new Float32Array([canvas.width, canvas.height]));
+        device.queue.writeBuffer(this.uniformsBuffer, 208, new Float32Array([Camera.sliceA, Camera.sliceB]));
     }
 }
