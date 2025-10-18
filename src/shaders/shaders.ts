@@ -27,10 +27,19 @@ export const constants = {
     bindGroup_scene: 0,
     bindGroup_model: 1,
     bindGroup_material: 2,
+    bindGroup_gbuffer: 1,
 
     moveLightsWorkgroupSize: 128,
 
-    lightRadius: 2
+    lightRadius: 2,
+
+    XClusters: 16,
+    YClusters: 8,
+    ZClusters: 24,
+    workgroupX: 8,
+    workgroupY: 8,
+    workgroupZ: 4,
+    maxLightsPerCluster: 512
 };
 
 // =================================
