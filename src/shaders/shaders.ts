@@ -1,7 +1,4 @@
 // CHECKITOUT: this file loads all the shaders and preprocesses them with some common code
-
-import { Camera } from '../stage/camera';
-
 import commonRaw from './common.wgsl?raw';
 
 import naiveVertRaw from './naive.vs.wgsl?raw';
@@ -27,10 +24,22 @@ export const constants = {
     bindGroup_scene: 0,
     bindGroup_model: 1,
     bindGroup_material: 2,
+    bindGroup_shading: 3,
 
     moveLightsWorkgroupSize: 128,
+    
+    // Cluster counts in each dimension
+    clusterCountX: 16,
+    clusterCountY: 9,
+    clusterCountZ: 24,
 
-    lightRadius: 2
+    // workgroup size for cluster rendering
+    // 8 * 8 * 4 = 256 
+    clusterWorkgroupDimX: 8,
+    clusterWorkgroupDimY: 8,
+    clusterWorkgroupDimZ: 4,
+
+    maxLightsPerCluster: 1024
 };
 
 // =================================
