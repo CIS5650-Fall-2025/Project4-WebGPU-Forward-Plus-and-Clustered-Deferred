@@ -15,6 +15,9 @@ import clusteredDeferredFullscreenFragRaw from './clustered_deferred_fullscreen.
 
 import moveLightsComputeRaw from './move_lights.cs.wgsl?raw';
 import clusteringComputeRaw from './clustering.cs.wgsl?raw';
+import postProcessingComputeRaw from './post_processing.cs.wgsl?raw';
+import fullscreenCopyVertRaw from './fullscreen_copy.vert.wgsl?raw';
+import fullscreenCopyFragRaw from './fullscreen_copy.frag.wgsl?raw';
 
 // CONSTANTS (for use in shaders)
 // =================================
@@ -30,9 +33,20 @@ export const constants = {
 
     moveLightsWorkgroupSize: 128,
 
-    lightRadius: 2
+    lightRadius: 2,
+
+    // Forward+ / clustering constants
+    // XY cluster counts can be tuned for your device/resolution
+    // Z uses logarithmic splitting in shaders
+    // Match reference: 10x10x32 clusters
+    clusterCountX: 10,
+    clusterCountY: 10,
+    clusterCountZ: 32,
+    // Maximum number of lights tracked per cluster
+    maxLightsPerCluster: 1000
 };
 
+console.log(constants);
 // =================================
 
 function evalShaderRaw(raw: string) {
@@ -56,3 +70,7 @@ export const clusteredDeferredFullscreenFragSrc: string = processShaderRaw(clust
 
 export const moveLightsComputeSrc: string = processShaderRaw(moveLightsComputeRaw);
 export const clusteringComputeSrc: string = processShaderRaw(clusteringComputeRaw);
+export const postProcessingComputeSrc: string = processShaderRaw(postProcessingComputeRaw);
+
+export const fullscreenCopyVertSrc: string = processShaderRaw(fullscreenCopyVertRaw);
+export const fullscreenCopyFragSrc: string = processShaderRaw(fullscreenCopyFragRaw);

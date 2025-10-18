@@ -145,4 +145,9 @@ export abstract class Renderer {
         this.prevTime = time;
         this.frameRequestId = requestAnimationFrame((t) => this.onFrame(t));
     }
+
+    // post-process toon controls
+    setToonEnabled(_enabled: boolean): void { /* no-op */ }
+    setToonLevels(_levels: number): void { /* no-op */ }
+    setToonThreshold(_threshold: number): void { /* no-op */ }
 }
