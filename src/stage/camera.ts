@@ -3,11 +3,26 @@ import { toRadians } from "../math_util";
 import { device, canvas, fovYDegrees, aspectRatio } from "../renderer";
 
 class CameraUniforms {
-    readonly buffer = new ArrayBuffer(16 * 4);
+    private static readonly MAT4_OFFSET = 16;
+    private static readonly MAT4_SIZE = 16 * 4;
+
+    readonly buffer = new ArrayBuffer(3 * CameraUniforms.MAT4_SIZE);
     private readonly floatView = new Float32Array(this.buffer);
 
-    set viewProjMat(mat: Float32Array) {
+    set viewProjMat(mat: Float32Array) 
+    {
         // TODO-1.1: set the first 16 elements of `this.floatView` to the input `mat`
+        this.floatView.set(mat, 0);
+    }
+
+    set viewMat(mat: Float32Array)
+    {
+        this.floatView.set(mat, CameraUniforms.MAT4_OFFSET);
+    }
+
+    set invProjMat(mat: Float32Array)
+    {
+        this.floatView.set(mat, CameraUniforms.MAT4_OFFSET * 2);
     }
 
     // TODO-2: add extra functions to set values needed for light clustering here
@@ -38,6 +53,14 @@ export class Camera {
         // check `lights.ts` for examples of using `device.createBuffer()`
         //
         // note that you can add more variables (e.g. inverse proj matrix) to this buffer in later parts of the assignment
+
+        this.uniformsBuffer = device.createBuffer(
+            {
+                label: "Camera Uniforms Buffers",
+                size: this.uniforms.buffer.byteLength,
+                usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST
+            }
+        );
 
         this.projMat = mat4.perspective(toRadians(fovYDegrees), aspectRatio, Camera.nearPlane, Camera.farPlane);
 
@@ -130,9 +153,15 @@ export class Camera {
         const viewProjMat = mat4.mul(this.projMat, viewMat);
         // TODO-1.1: set `this.uniforms.viewProjMat` to the newly calculated view proj mat
 
+        this.uniforms.viewProjMat = viewProjMat;
+        this.uniforms.viewMat = viewMat;
+        this.uniforms.invProjMat = mat4.invert(this.projMat);
+
         // TODO-2: write to extra buffers needed for light clustering here
 
         // TODO-1.1: upload `this.uniforms.buffer` (host side) to `this.uniformsBuffer` (device side)
+        device.queue.writeBuffer(this.uniformsBuffer, 0, this.uniforms.buffer);
+
         // check `lights.ts` for examples of using `device.queue.writeBuffer()`
     }
 }
