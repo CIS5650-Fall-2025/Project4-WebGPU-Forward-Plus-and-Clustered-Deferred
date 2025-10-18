@@ -30,13 +30,29 @@ export const constants = {
 
     moveLightsWorkgroupSize: 128,
 
-    lightRadius: 2
+    lightRadius: 2,
+
+    clusterTileSizeX: 32,
+    clusterTileSizeY: 32,
+    clusterZSlices: 24,
+    maxLightsPerCluster: 768
 };
 
 // =================================
 
 function evalShaderRaw(raw: string) {
-    return eval('`' + raw.replaceAll('${', '${constants.') + '`');
+    try {
+        const processedText = raw.replace(/\${(\w+)}/g, (_, key: keyof typeof constants) => {
+            if (!(key in constants)) {
+                throw new Error(`Missing constant: ${key}`);
+            }
+            return constants[key].toString();
+        });
+        return processedText;
+    } catch (err) {
+        console.error('Error processing shader:', err);
+        throw err;
+    }
 }
 
 const commonSrc: string = evalShaderRaw(commonRaw);
