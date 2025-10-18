@@ -50,6 +50,8 @@ Now a potential tradeoff for using a deffered implementation is the memory requi
 
 A potential performance benefit added to this implementation in particular was how the cluster structs were set up. For my clusters, I simply had each one represented as an array of ints. Each index represened a cluster and each value represented the number of lights in the cluster. In my clustering compute shader, when I found a light that would intersect the cluster, I would add the index to a global light index list. By knowing the max number of lights per cluster, we can dtermine easily a cluster's offset into this global light list, and thus fetch the corresponding lights for each cluster accordingly. This implementation detail was again inspired by [Angel Orti's Blog](https://www.aortiz.me/2018/12/21/CG.html#part-2).
 
+Thank you!
+
 ### Credits
 
 - [Vite](https://vitejs.dev/)
