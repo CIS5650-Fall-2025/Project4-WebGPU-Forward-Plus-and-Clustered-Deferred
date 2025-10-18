@@ -28,21 +28,39 @@ export const constants = {
     bindGroup_model: 1,
     bindGroup_material: 2,
 
+    bindGroup_fullscreen: 1,
+
     moveLightsWorkgroupSize: 128,
 
-    lightRadius: 2
+    lightRadius: 2,
+
+    clusterX : 16,
+    clusterY : 16,
+    clusterZ : 8,
+
+    BlockSizeX : 8,
+    BlockSizeY : 8,
+    BlockSizeZ : 4
 };
 
 // =================================
-
 function evalShaderRaw(raw: string) {
-    return eval('`' + raw.replaceAll('${', '${constants.') + '`');
+    const replaced = raw.replaceAll('${', '${constants.');
+    return new Function('constants', `return \`${replaced}\`;`)(constants);
 }
 
 const commonSrc: string = evalShaderRaw(commonRaw);
 
+// function processShaderRaw(raw: string) {
+//     return commonSrc + evalShaderRaw(raw);
+// }
+
 function processShaderRaw(raw: string) {
-    return commonSrc + evalShaderRaw(raw);
+    let src = commonSrc + raw;
+    Object.entries(constants).forEach(([k, v]) => {
+        src = src.replaceAll(`\${${k}}`, String(v));
+    });
+    return src;
 }
 
 export const naiveVertSrc: string = processShaderRaw(naiveVertRaw);
