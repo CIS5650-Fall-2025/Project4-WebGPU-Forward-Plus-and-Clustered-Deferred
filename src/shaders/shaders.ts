@@ -27,16 +27,26 @@ export const constants = {
     bindGroup_scene: 0,
     bindGroup_model: 1,
     bindGroup_material: 2,
+    bindGroup_gBuffer: 3,
 
     moveLightsWorkgroupSize: 128,
 
-    lightRadius: 2
+    lightRadius: 2,
+
+    maxLights: 512,
+
+    clusterSizeX: 16,
+    clusterSizeY: 9,
+    clusterSizeZ: 24,
+
+    clusterWorkGroupSize: 4
 };
 
 // =================================
 
 function evalShaderRaw(raw: string) {
-    return eval('`' + raw.replaceAll('${', '${constants.') + '`');
+    return raw.replace(/\$\{(.*?)\}/g, (_, key) => constants[key.trim()] ?? '');
+    //return eval('`' + raw.replaceAll('${', '${constants.') + '`');
 }
 
 const commonSrc: string = evalShaderRaw(commonRaw);
