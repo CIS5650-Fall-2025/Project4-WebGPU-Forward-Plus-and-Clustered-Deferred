@@ -11,9 +11,37 @@ struct LightSet {
 }
 
 // TODO-2: you may want to create a ClusterSet struct similar to LightSet
+struct ClusterLightInfo {
+    lightCount: u32,
+    lightOffset: u32,
+    _padding1: u32,
+    _padding2: u32
+}
+
+struct ClusterSet {
+    numClusters: u32,
+    clusterLightInfos: array<ClusterLightInfo>
+}
+
+struct ClusterLightIndices {
+    lightIndices: array<u32>
+}
 
 struct CameraUniforms {
     // TODO-1.3: add an entry for the view proj mat (of type mat4x4f)
+    viewProjMat: mat4x4f,
+    
+    // TODO-2: add extra functions to set values needed for light clustering here
+    viewMat: mat4x4f,
+    screenWidth: f32,
+    screenHeight: f32,
+    clusterSizeX: f32,
+    clusterSizeY: f32,
+    clusterSizeZ: f32,
+    nearPlane: f32,
+    farPlane: f32,
+    cameraPos: vec3f,
+    _padding1: f32
 }
 
 // CHECKITOUT: this special attenuation function ensures lights don't affect geometry outside the maximum light radius
