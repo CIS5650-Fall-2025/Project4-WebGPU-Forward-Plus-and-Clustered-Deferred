@@ -16,6 +16,11 @@ export var modelBindGroupLayout: GPUBindGroupLayout;
 export var materialBindGroupLayout: GPUBindGroupLayout;
 
 // CHECKITOUT: this function initializes WebGPU and also creates some bind group layouts shared by all the renderers
+
+export async function initDawn(){
+    
+}
+
 export async function initWebGPU() {
     canvas = document.getElementById("mainCanvas") as HTMLCanvasElement;
 
@@ -44,10 +49,11 @@ export async function initWebGPU() {
     device = await adapter.requestDevice();
 
     context = canvas.getContext("webgpu")!;
-    canvasFormat = navigator.gpu.getPreferredCanvasFormat();
+    canvasFormat = "rgba8unorm";//navigator.gpu.getPreferredCanvasFormat();
     context.configure({
         device: device,
         format: canvasFormat,
+        usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.STORAGE_BINDING
     });
 
     console.log("WebGPU init successsful");
@@ -97,6 +103,17 @@ export const vertexBufferLayout: GPUVertexBufferLayout = {
             format: "float32x2",
             offset: 24,
             shaderLocation: 2
+        }
+    ]
+};
+
+export const fullscreenVertexBufferLayout: GPUVertexBufferLayout = {
+    arrayStride: 12,
+    attributes: [
+        { // pos
+            format: "float32x3",
+            offset: 0,
+            shaderLocation: 0
         }
     ]
 };

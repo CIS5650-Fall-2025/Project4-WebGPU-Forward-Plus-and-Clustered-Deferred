@@ -1,3 +1,31 @@
-// TODO-3: implement the Clustered Deferred G-buffer fragment shader
+@group(${bindGroup_material}) @binding(0) var diffuseTex: texture_2d<f32>;
+@group(${bindGroup_material}) @binding(1) var diffuseTexSampler: sampler;
 
-// This shader should only store G-buffer information and should not do any shading.
+struct FragmentInput
+{
+    @location(0) pos: vec3f,
+    @location(1) nor: vec3f,
+    @location(2) uv: vec2f,
+    @location(3) viewPos: vec3f
+}
+
+struct RenderTargets{
+    @location(0) baseColor: vec4f,
+    @location(1) normal: vec4f,
+    @location(2) depth: vec4f,
+}
+
+@fragment
+fn main(in: FragmentInput) -> RenderTargets
+{
+    let diffuseColor = textureSample(diffuseTex, diffuseTexSampler, in.uv);
+    if (diffuseColor.a < 0.5f) {
+        discard;
+    }
+    var rt: RenderTargets;
+    rt.baseColor = diffuseColor;
+    var normal = vec4f(normalize(in.nor.xyz), in.viewPos.z / 16.);
+    rt.normal = vec4f(in.nor.xyz, 1.);
+    rt.depth = vec4f(in.viewPos.z, 0.,0., 1.);
+    return rt;
+}

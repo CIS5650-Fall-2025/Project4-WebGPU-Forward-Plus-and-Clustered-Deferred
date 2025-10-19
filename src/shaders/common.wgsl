@@ -13,7 +13,10 @@ struct LightSet {
 // TODO-2: you may want to create a ClusterSet struct similar to LightSet
 
 struct CameraUniforms {
-    // TODO-1.3: add an entry for the view proj mat (of type mat4x4f)
+    viewProjMat : mat4x4f,
+    viewMat: mat4x4f,
+    viewportSize: vec2f,
+    cameraParams: vec2f
 }
 
 // CHECKITOUT: this special attenuation function ensures lights don't affect geometry outside the maximum light radius
@@ -26,5 +29,17 @@ fn calculateLightContrib(light: Light, posWorld: vec3f, nor: vec3f) -> vec3f {
     let distToLight = length(vecToLight);
 
     let lambert = max(dot(nor, normalize(vecToLight)), 0.f);
-    return light.color * lambert * rangeAttenuation(distToLight);
+    return light.color * lambert  / distToLight / distToLight * rangeAttenuation(distToLight);
+}
+
+fn calculateLightContrib_View(light: Light, light_pos_View: vec3f, pos_View: vec3f, nor: vec3f) -> vec3f {
+    let vecToLight = light_pos_View - pos_View;
+    let distToLight = length(vecToLight);
+
+    let lambert = max(dot(nor, normalize(vecToLight)), 0.f);
+    return light.color * lambert  / distToLight / distToLight * rangeAttenuation(distToLight);
+}
+
+fn getLightGridIndex(gridId: i32, gridCounts: i32, lightBatchId: i32, lightBatchSize: i32) -> i32{
+    return 2*gridId + 2 * lightBatchId * gridCounts;
 }

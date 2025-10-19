@@ -3,14 +3,34 @@ import { toRadians } from "../math_util";
 import { device, canvas, fovYDegrees, aspectRatio } from "../renderer";
 
 class CameraUniforms {
-    readonly buffer = new ArrayBuffer(16 * 4);
-    private readonly floatView = new Float32Array(this.buffer);
+    readonly buffer : ArrayBuffer = new ArrayBuffer(16 * 9);
+    private readonly floatView : Float32Array = new Float32Array(this.buffer);
 
-    set viewProjMat(mat: Float32Array) {
-        // TODO-1.1: set the first 16 elements of `this.floatView` to the input `mat`
+    set viewProjMat(viewProjMat: Float32Array) {
+        for(var i = 0; i < 16; i++){
+            this.floatView[i] = viewProjMat[i];
+        }
     }
 
-    // TODO-2: add extra functions to set values needed for light clustering here
+    set viewMat(viewMat: Float32Array) {
+        for(var i = 0; i < 16; i++){
+            this.floatView[i+16] = viewMat[i];
+        }
+    }
+
+    set viewportSizeX(s:number){
+        this.floatView[32] = s;
+    }
+    set viewportSizeY(s:number){
+        this.floatView[33] = s;
+    }
+
+    set ParamX(s:number){
+        this.floatView[34] = s;
+    }
+    set ParamY(s:number){
+        this.floatView[35] = s;
+    }
 }
 
 export class Camera {
@@ -33,13 +53,17 @@ export class Camera {
     keys: { [key: string]: boolean } = {};
 
     constructor () {
-        // TODO-1.1: set `this.uniformsBuffer` to a new buffer of size `this.uniforms.buffer.byteLength`
+        // set `this.uniformsBuffer` to a new buffer of size `this.uniforms.buffer.byteLength`
         // ensure the usage is set to `GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST` since we will be copying to this buffer
         // check `lights.ts` for examples of using `device.createBuffer()`
         //
         // note that you can add more variables (e.g. inverse proj matrix) to this buffer in later parts of the assignment
 
         this.projMat = mat4.perspective(toRadians(fovYDegrees), aspectRatio, Camera.nearPlane, Camera.farPlane);
+        this.uniformsBuffer = device.createBuffer({
+            size: this.uniforms.buffer.byteLength,
+            usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+          });
 
         this.rotateCamera(0, 0); // set initial camera vectors
 
@@ -128,11 +152,15 @@ export class Camera {
         const lookPos = vec3.add(this.cameraPos, vec3.scale(this.cameraFront, 1));
         const viewMat = mat4.lookAt(this.cameraPos, lookPos, [0, 1, 0]);
         const viewProjMat = mat4.mul(this.projMat, viewMat);
-        // TODO-1.1: set `this.uniforms.viewProjMat` to the newly calculated view proj mat
-
-        // TODO-2: write to extra buffers needed for light clustering here
-
-        // TODO-1.1: upload `this.uniforms.buffer` (host side) to `this.uniformsBuffer` (device side)
+        this.uniforms.viewProjMat = viewProjMat;
+        this.uniforms.viewMat = viewMat;
+        this.uniforms.viewportSizeX = canvas.width;
+        this.uniforms.viewportSizeY = canvas.height;
+        // console.log("canvas.width " + canvas.width);
+        // console.log("canvas.height " + canvas.height);
+        this.uniforms.ParamX = aspectRatio * Math.tan(toRadians(fovYDegrees)*0.5);
+        this.uniforms.ParamY = Math.tan(toRadians(fovYDegrees)*0.5);
+        device.queue.writeBuffer(this.uniformsBuffer, 0, this.uniforms.buffer);
         // check `lights.ts` for examples of using `device.queue.writeBuffer()`
     }
 }
