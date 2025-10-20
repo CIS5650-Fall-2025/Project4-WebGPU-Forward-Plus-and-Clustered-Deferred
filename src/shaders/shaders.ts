@@ -29,14 +29,24 @@ export const constants = {
     bindGroup_material: 2,
 
     moveLightsWorkgroupSize: 128,
+    clusterWorkgroupSize: 256,
 
-    lightRadius: 2
+    lightRadius: 2,
+    nMaxLightsPerCluster: 512,
+    nClustersX: 24,
+    nClustersY: 16,
+    nClustersZ: 32,
+
+    nearPlaneZ: 0.01,
+    farPlaneZ: 25,
+
+    fovY: 45,
 };
 
 // =================================
 
 function evalShaderRaw(raw: string) {
-    return eval('`' + raw.replaceAll('${', '${constants.') + '`');
+    return raw.replaceAll(/\$\{([A-Za-z0-9\-_]+)\}/g, (_, capture) => (constants as Record<string, any>)[capture]);
 }
 
 const commonSrc: string = evalShaderRaw(commonRaw);
