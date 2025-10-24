@@ -1,5 +1,3 @@
-// CHECKITOUT: this file loads all the shaders and preprocesses them with some common code
-
 import { Camera } from '../stage/camera';
 
 import commonRaw from './common.wgsl?raw';
@@ -29,20 +27,29 @@ export const constants = {
     bindGroup_material: 2,
 
     moveLightsWorkgroupSize: 128,
+    tileWorkgroupSize: 128,
 
-    lightRadius: 2
+    lightRadius: 2,
+
+    tilesX: 16,
+    tilesY: 9,
+    tilesZ: 24,
+    maxLightsPerTile: 512,
 };
 
 // =================================
 
-function evalShaderRaw(raw: string) {
-    return eval('`' + raw.replaceAll('${', '${constants.') + '`');
+function replaceConstants(raw: string): string {
+    let code = raw;
+    for (const [key, value] of Object.entries(constants)) {
+        code = code.replaceAll(`\${${key}}`, value.toString());
+    }
+    return code;
 }
 
-const commonSrc: string = evalShaderRaw(commonRaw);
-
-function processShaderRaw(raw: string) {
-    return commonSrc + evalShaderRaw(raw);
+function processShaderRaw(raw: string): string {
+    const commonSrc = replaceConstants(commonRaw);
+    return commonSrc + replaceConstants(raw);
 }
 
 export const naiveVertSrc: string = processShaderRaw(naiveVertRaw);

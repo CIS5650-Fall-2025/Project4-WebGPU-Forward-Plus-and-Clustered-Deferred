@@ -1,6 +1,5 @@
 import { vec3 } from "wgpu-matrix";
 import { device } from "../renderer";
-
 import * as shaders from '../shaders/shaders';
 import { Camera } from "./camera";
 
@@ -13,7 +12,7 @@ function hueToRgb(h: number) {
 export class Lights {
     private camera: Camera;
 
-    numLights = 500;
+    numLights = 1000;
     static readonly maxNumLights = 5000;
     static readonly numFloatsPerLight = 8; // vec3f is aligned at 16 byte boundaries
 
@@ -28,14 +27,19 @@ export class Lights {
     moveLightsComputeBindGroup: GPUBindGroup;
     moveLightsComputePipeline: GPUComputePipeline;
 
-    // TODO-2: add layouts, pipelines, textures, etc. needed for light clustering here
+    // Tile clustering infrastructure for Forward+ rendering
+    tileClusterBuffer!: GPUBuffer;
+    tileClusterIndicesBuffer!: GPUBuffer;
+    tileClusteringBindGroupLayout!: GPUBindGroupLayout;
+    tileClusteringBindGroup!: GPUBindGroup;
+    tileClusteringPipeline!: GPUComputePipeline;
 
     constructor(camera: Camera) {
         this.camera = camera;
 
         this.lightSetStorageBuffer = device.createBuffer({
             label: "lights",
-            size: 16 + this.lightsArray.byteLength, // 16 for numLights + padding
+            size: 16 + this.lightsArray.byteLength,
             usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST
         });
         this.populateLightsBuffer();
@@ -82,7 +86,7 @@ export class Lights {
             label: "move lights compute pipeline",
             layout: device.createPipelineLayout({
                 label: "move lights compute pipeline layout",
-                bindGroupLayouts: [ this.moveLightsComputeBindGroupLayout ]
+                bindGroupLayouts: [this.moveLightsComputeBindGroupLayout]
             }),
             compute: {
                 module: device.createShaderModule({
@@ -93,7 +97,88 @@ export class Lights {
             }
         });
 
-        // TODO-2: initialize layouts, pipelines, textures, etc. needed for light clustering here
+        this.initializeTileClustering();
+    }
+
+    private initializeTileClustering() {
+        const totalTiles = shaders.constants.tilesX * shaders.constants.tilesY * shaders.constants.tilesZ;
+        const tileDataSize = 16; // TileLightData struct size
+        const maxLightIndices = totalTiles * shaders.constants.maxLightsPerTile;
+
+        this.tileClusterBuffer = device.createBuffer({
+            label: "tile cluster data",
+            size: 4 + (totalTiles * tileDataSize), // 4 bytes for numTiles + tile data
+            usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+        });
+
+        this.tileClusterIndicesBuffer = device.createBuffer({
+            label: "tile cluster light indices",
+            size: maxLightIndices * 4,
+            usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+        });
+
+        this.tileClusteringBindGroupLayout = device.createBindGroupLayout({
+            label: "tile clustering bind group layout",
+            entries: [
+                {
+                    binding: 0, // Camera uniforms
+                    visibility: GPUShaderStage.COMPUTE,
+                    buffer: { type: "uniform" },
+                },
+                {
+                    binding: 1, // Light set
+                    visibility: GPUShaderStage.COMPUTE,
+                    buffer: { type: "read-only-storage" },
+                },
+                {
+                    binding: 2, // Tile data output
+                    visibility: GPUShaderStage.COMPUTE,
+                    buffer: { type: "storage" },
+                },
+                {
+                    binding: 3, // Tile light indices output
+                    visibility: GPUShaderStage.COMPUTE,
+                    buffer: { type: "storage" },
+                }
+            ],
+        });
+
+        this.tileClusteringBindGroup = device.createBindGroup({
+            label: "tile clustering bind group",
+            layout: this.tileClusteringBindGroupLayout,
+            entries: [
+                {
+                    binding: 0,
+                    resource: { buffer: this.camera.getUniformsBuffer() },
+                },
+                {
+                    binding: 1,
+                    resource: { buffer: this.lightSetStorageBuffer },
+                },
+                {
+                    binding: 2,
+                    resource: { buffer: this.tileClusterBuffer },
+                },
+                {
+                    binding: 3,
+                    resource: { buffer: this.tileClusterIndicesBuffer },
+                }
+            ],
+        });
+
+        this.tileClusteringPipeline = device.createComputePipeline({
+            label: "tile clustering pipeline",
+            layout: device.createPipelineLayout({
+                bindGroupLayouts: [this.tileClusteringBindGroupLayout],
+            }),
+            compute: {
+                module: device.createShaderModule({
+                    label: "tile clustering shader",
+                    code: shaders.clusteringComputeSrc,
+                }),
+                entryPoint: "main",
+            },
+        });
     }
 
     private populateLightsBuffer() {
@@ -111,8 +196,14 @@ export class Lights {
     }
 
     doLightClustering(encoder: GPUCommandEncoder) {
-        // TODO-2: run the light clustering compute pass(es) here
-        // implementing clustering here allows for reusing the code in both Forward+ and Clustered Deferred
+        const computePass = encoder.beginComputePass({ label: "tile light clustering" });
+        computePass.setPipeline(this.tileClusteringPipeline);
+        computePass.setBindGroup(0, this.tileClusteringBindGroup);
+
+        const totalTiles = shaders.constants.tilesX * shaders.constants.tilesY * shaders.constants.tilesZ;
+        const workgroupCount = Math.ceil(totalTiles / shaders.constants.tileWorkgroupSize);
+        computePass.dispatchWorkgroups(workgroupCount);
+        computePass.end();
     }
 
     // CHECKITOUT: this is where the light movement compute shader is dispatched from the host
