@@ -3,11 +3,29 @@ import { toRadians } from "../math_util";
 import { device, canvas, fovYDegrees, aspectRatio } from "../renderer";
 
 class CameraUniforms {
-    readonly buffer = new ArrayBuffer(16 * 4);
+    readonly buffer = new ArrayBuffer(56 * 4); // 224 bytes - includes inverseViewProjMat
     private readonly floatView = new Float32Array(this.buffer);
 
+    set viewMat(mat: Float32Array) {
+        this.floatView.set(mat, 0);
+    }
     set viewProjMat(mat: Float32Array) {
-        // TODO-1.1: set the first 16 elements of `this.floatView` to the input `mat`
+        // TODO-1.1: set the next 16 elements of `this.floatView` to the input `mat`
+        this.floatView.set(mat, 16);
+    }
+    set inverseViewProjMat(mat: Float32Array) {
+        this.floatView.set(mat, 32);
+    }
+
+    setClusterParams(near: number, far: number, fovYDeg: number, aspect: number) {
+        const tanHalfFovY = Math.tan(toRadians(fovYDeg * 0.5));
+        const tanHalfFovX = tanHalfFovY * aspect;
+        // write at index 48..52
+        this.floatView[48] = near;
+        this.floatView[49] = far;
+        this.floatView[50] = tanHalfFovY;
+        this.floatView[51] = aspect;
+        this.floatView[52] = tanHalfFovX;
     }
 
     // TODO-2: add extra functions to set values needed for light clustering here
@@ -38,6 +56,12 @@ export class Camera {
         // check `lights.ts` for examples of using `device.createBuffer()`
         //
         // note that you can add more variables (e.g. inverse proj matrix) to this buffer in later parts of the assignment
+
+        this.uniformsBuffer = device.createBuffer({
+            label: "camera uniform",
+            size: this.uniforms.buffer.byteLength,
+            usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST
+        });
 
         this.projMat = mat4.perspective(toRadians(fovYDegrees), aspectRatio, Camera.nearPlane, Camera.farPlane);
 
@@ -128,11 +152,23 @@ export class Camera {
         const lookPos = vec3.add(this.cameraPos, vec3.scale(this.cameraFront, 1));
         const viewMat = mat4.lookAt(this.cameraPos, lookPos, [0, 1, 0]);
         const viewProjMat = mat4.mul(this.projMat, viewMat);
+        const inverseViewProjMat = mat4.invert(viewProjMat);
+
         // TODO-1.1: set `this.uniforms.viewProjMat` to the newly calculated view proj mat
+        this.uniforms.viewMat = viewMat;
+        this.uniforms.viewProjMat = viewProjMat;
+        this.uniforms.inverseViewProjMat = inverseViewProjMat;
+        this.uniforms.setClusterParams(
+            Camera.nearPlane,
+            Camera.farPlane,
+            fovYDegrees,
+            aspectRatio
+        );
 
         // TODO-2: write to extra buffers needed for light clustering here
 
         // TODO-1.1: upload `this.uniforms.buffer` (host side) to `this.uniformsBuffer` (device side)
         // check `lights.ts` for examples of using `device.queue.writeBuffer()`
+        device.queue.writeBuffer(this.uniformsBuffer, 0, this.uniforms.buffer);
     }
 }

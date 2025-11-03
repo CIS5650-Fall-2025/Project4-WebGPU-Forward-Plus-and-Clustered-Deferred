@@ -30,13 +30,30 @@ export const constants = {
 
     moveLightsWorkgroupSize: 128,
 
+    // Cluster settings
+    xSlices: 16,
+    ySlices: 9,
+    zSlices: 24,
+    
+    maxLightsPerCluster: 1023,
+
+    clusterWorkgroupSizeX: 8,
+    clusterWorkgroupSizeY: 8,
     lightRadius: 2
 };
 
 // =================================
 
+const constantPattern = /\$\{([a-zA-Z_]\w*)\}/g;
+
 function evalShaderRaw(raw: string) {
-    return eval('`' + raw.replaceAll('${', '${constants.') + '`');
+    return raw.replace(constantPattern, (_match, key: string) => {
+        const value = constants[key as keyof typeof constants];
+        if (value === undefined) {
+            throw new Error(`Unknown shader constant: ${key}`);
+        }
+        return String(value);
+    });
 }
 
 const commonSrc: string = evalShaderRaw(commonRaw);
