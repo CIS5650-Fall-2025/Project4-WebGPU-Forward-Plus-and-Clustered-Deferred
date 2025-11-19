@@ -3,11 +3,52 @@ import { toRadians } from "../math_util";
 import { device, canvas, fovYDegrees, aspectRatio } from "../renderer";
 
 class CameraUniforms {
-    readonly buffer = new ArrayBuffer(16 * 4);
-    private readonly floatView = new Float32Array(this.buffer);
+    // lots of padding calculations here
+    readonly buffer = new ArrayBuffer(16 * 17);
+    private readonly floatView = new Float32Array(this.buffer, 0, 16);
+    private readonly floatInvProj = new Float32Array(this.buffer, 64, 16);
+    private readonly floatViewOnlyMat = new Float32Array(this.buffer, 128, 16);
+    private readonly floatProjOnlyMat = new Float32Array(this.buffer, 192, 16);
+    private readonly floatRes = new Float32Array(this.buffer, 256, 2);
+    private readonly floatClips = new Float32Array(this.buffer, 264, 2);
 
     set viewProjMat(mat: Float32Array) {
         // TODO-1.1: set the first 16 elements of `this.floatView` to the input `mat`
+        for (let i = 0; i < 16; ++i)
+        {
+            this.floatView[i] = mat[i];
+        }
+    }
+
+    set ProjInvMat(mat: Float32Array) {
+        for (let i = 0; i < 16; ++i)
+        {
+            this.floatInvProj[i] = mat[i];
+        }
+    }
+
+    set ViewMat(mat: Float32Array) {
+        for (let i = 0; i < 16; ++i)
+        {
+            this.floatViewOnlyMat[i] = mat[i];
+        }
+    }
+
+    set ProjMat(mat: Float32Array) {
+        for (let i = 0; i < 16; ++i)
+        {
+            this.floatProjOnlyMat[i] = mat[i];
+        }
+    }
+
+    SetCamRes(w:number, h:number) {
+        this.floatRes[0] = w;
+        this.floatRes[1] = h;
+    }
+
+    SetClips(near: number, far: number) {
+        this.floatClips[0] = near;
+        this.floatClips[1] = far;
     }
 
     // TODO-2: add extra functions to set values needed for light clustering here
@@ -38,6 +79,11 @@ export class Camera {
         // check `lights.ts` for examples of using `device.createBuffer()`
         //
         // note that you can add more variables (e.g. inverse proj matrix) to this buffer in later parts of the assignment
+        this.uniformsBuffer = device.createBuffer({
+            label: "uniformsBuff",
+            size: this.uniforms.buffer.byteLength,
+            usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST
+        });
 
         this.projMat = mat4.perspective(toRadians(fovYDegrees), aspectRatio, Camera.nearPlane, Camera.farPlane);
 
@@ -129,10 +175,16 @@ export class Camera {
         const viewMat = mat4.lookAt(this.cameraPos, lookPos, [0, 1, 0]);
         const viewProjMat = mat4.mul(this.projMat, viewMat);
         // TODO-1.1: set `this.uniforms.viewProjMat` to the newly calculated view proj mat
-
+        this.uniforms.viewProjMat = viewProjMat;
+        this.uniforms.ProjInvMat = (mat4.inverse(this.projMat));
+        this.uniforms.ViewMat = (viewMat);
+        this.uniforms.ProjMat = (this.projMat);
         // TODO-2: write to extra buffers needed for light clustering here
-
+        
+        this.uniforms.SetCamRes(canvas.width, canvas.height);
+        this.uniforms.SetClips(Camera.nearPlane, Camera.farPlane);
         // TODO-1.1: upload `this.uniforms.buffer` (host side) to `this.uniformsBuffer` (device side)
         // check `lights.ts` for examples of using `device.queue.writeBuffer()`
+        device.queue.writeBuffer(this.uniformsBuffer, 0, this.uniforms.buffer);
     }
 }

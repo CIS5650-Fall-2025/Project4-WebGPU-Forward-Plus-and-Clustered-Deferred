@@ -14,3 +14,59 @@
 //     Add the calculated contribution to the total light accumulation.
 // Multiply the fragment’s diffuse color by the accumulated light contribution.
 // Return the final color, ensuring that the alpha component is set appropriately (typically to 1).
+
+@group(${bindGroup_scene}) @binding(0) var<uniform> camera: CameraUniforms;
+@group(${bindGroup_scene}) @binding(1) var<storage, read> lightSet: LightSet;
+@group(${bindGroup_scene}) @binding(2) var<storage, read> clusterSet: ClusterSet;
+
+@group(${bindGroup_material}) @binding(0) var diffuseTex: texture_2d<f32>;
+@group(${bindGroup_material}) @binding(1) var diffuseTexSampler: sampler;
+
+struct FragmentInput
+{
+    @location(0) pos: vec3f,
+    @location(1) nor: vec3f,
+    @location(2) uv: vec2f,
+    @builtin(position) fragPos: vec4f
+}
+
+@fragment
+fn main(in: FragmentInput) -> @location(0) vec4f
+{
+    let diffuseColor = textureSample(diffuseTex, diffuseTexSampler, in.uv);
+    if (diffuseColor.a < 0.5f) {
+        discard;
+    }
+
+    // first we convert world pos to view space for easy calculations
+    let viewPos = camera.viewMat * vec4f(in.pos, 1.0);
+    
+    let numClustersX = f32(${clusterCountX});
+    let numClustersY = f32(${clusterCountY});
+    let numClustersZ = f32(${clusterCountZ});
+
+    let clusterIdxX = u32(in.fragPos.x / camera.resolution.x * numClustersX);
+    let clusterIdxY = u32(in.fragPos.y / camera.resolution.y * numClustersY);
+
+    // z calc is a bit more involved because it is non-linear
+    // first we normalize
+    let normalizedDepth = log(-viewPos.z / f32(camera.near)) / log(f32(camera.far / camera.near));
+    // then we get index with an out of bounds check just to be safe
+    let clusterIdxZ = min(u32(normalizedDepth * numClustersZ), u32(numClustersZ) - 1u);
+
+    let clusterIdx = clusterIdxX + clusterIdxY * u32(numClustersX) + clusterIdxZ * u32(numClustersX * numClustersY);
+
+    // next, we set up the light contributions
+    var totalLightContrib = vec3f(0, 0, 0);
+    let clustNumLights = u32(clusterSet.clusters[clusterIdx].numLights);
+
+    for (var i = 0u; i < clustNumLights; i++) {
+        let lightIndex = clusterSet.clusters[clusterIdx].lightIdx[i];
+        let light = lightSet.lights[lightIndex];
+        totalLightContrib += calculateLightContrib(light, in.pos, normalize(in.nor));
+    }
+
+    var finalColor = diffuseColor.rgb * totalLightContrib;
+    //var finalColor = vec3f(1, 1, 1) * f32(clustNumLights) / 50.f;
+    return vec4(finalColor, 1);
+}

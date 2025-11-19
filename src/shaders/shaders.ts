@@ -27,8 +27,19 @@ export const constants = {
     bindGroup_scene: 0,
     bindGroup_model: 1,
     bindGroup_material: 2,
+    bindGroup_gbuffer: 3,
 
     moveLightsWorkgroupSize: 128,
+
+    clusterCountX : 16,
+    clusterCountY : 8,
+    clusterCountZ : 32,
+
+    clustersWorkgroupDimX : 8,
+    clustersWorkgroupDimY : 8,
+    clustersWorkgroupDimZ : 4,
+
+    maxLightPerCluster : 1024,
 
     lightRadius: 2
 };
