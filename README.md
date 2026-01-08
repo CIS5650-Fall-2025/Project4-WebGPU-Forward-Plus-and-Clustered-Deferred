@@ -1,10 +1,6 @@
-**University of Pennsylvania, CIS 5650: GPU Programming and Architecture, Project 4**
-
-* Yannick Gachnang
-  * [LinkedIn](https://www.linkedin.com/in/yannickga/)
 * Tested on: Windows 10, EPYC 9354 @ 3.25GHz, 16GB RAM, RTX 2000 Ada 23GB VRAM
 
-Project 4 WebGPU Forward+ and Clustered Deferred Shading
+WebGPU Forward+ and Clustered Deferred Shading
 ====================
 
 **Live Demo can be found [here](https://krispy-kenay.github.io/Project4-WebGPU-Forward-Plus-and-Clustered-Deferred/)**
