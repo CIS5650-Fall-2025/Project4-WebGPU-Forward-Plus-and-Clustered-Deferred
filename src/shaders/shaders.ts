@@ -27,22 +27,43 @@ export const constants = {
     bindGroup_scene: 0,
     bindGroup_model: 1,
     bindGroup_material: 2,
+    bindGroup_textures: 3,
 
     moveLightsWorkgroupSize: 128,
+    //clusteringWorkgroupSize: 128,
+    clusteringBoundsWorkgroupSizeX: 8,
+    clusteringBoundsWorkgroupSizeY: 4,
+    clusteringBoundsWorkgroupSizeZ: 4,
 
-    lightRadius: 2
+
+    lightRadius: 2,
+    clusterX : 16,
+    clusterY : 10,
+    clusterZ : 200,
+    
+    //cameraNear: Camera.nearPlane,
+    //cameraFar: Camera.farPlane,
+    cameraNear: 0.1,
+    cameraFar: 1500,
+
+    maxLightsPerCluster: 400,
 };
 
 // =================================
-
+//Function provided by Qirui Fu, fixes some github pages shenanigans.
 function evalShaderRaw(raw: string) {
-    return eval('`' + raw.replaceAll('${', '${constants.') + '`');
+    const replaced = raw.replaceAll('${', '${constants.');
+    return new Function('constants', `return \`${replaced}\`;`)(constants);
 }
 
 const commonSrc: string = evalShaderRaw(commonRaw);
 
 function processShaderRaw(raw: string) {
-    return commonSrc + evalShaderRaw(raw);
+    let src = commonSrc + raw;
+    Object.entries(constants).forEach(([k, v]) => {
+        src = src.replaceAll(`\${${k}}`, String(v));
+    });
+    return src;
 }
 
 export const naiveVertSrc: string = processShaderRaw(naiveVertRaw);
