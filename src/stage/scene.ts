@@ -5,10 +5,11 @@ so you may run into issues loading files outside of the Sponza scene.
 In particular, it is known to not work if there is a mesh with no material.
 */
 
-import { registerLoaders, load } from '@loaders.gl/core';
+import { registerLoaders, load, parse } from '@loaders.gl/core';
 import { GLTFLoader, GLTFWithBuffers, GLTFMesh, GLTFMeshPrimitive, GLTFMaterial, GLTFSampler } from '@loaders.gl/gltf';
 import { ImageLoader } from '@loaders.gl/images';
 import { Mat4, mat4 } from 'wgpu-matrix';
+import { BVHData } from './bvh_builder';
 import { device, materialBindGroupLayout, modelBindGroupLayout } from '../renderer';
 
 export function setupLoaders() {
@@ -21,7 +22,35 @@ function getFloatArray(gltfWithBuffers: GLTFWithBuffers, attribute: number) {
     const bufferView = gltf.bufferViews![accessor.bufferView!];
     const buffer = gltfWithBuffers.buffers[bufferView.buffer];
     const byteOffset = (accessor.byteOffset ?? 0) + (bufferView.byteOffset ?? 0) + buffer.byteOffset;
-    return new Float32Array(buffer.arrayBuffer, byteOffset, bufferView.byteLength / 4);
+
+    // Determine number of components per element from accessor type
+    const typeToComponents: Record<string, number> = {
+        'SCALAR': 1, 'VEC2': 2, 'VEC3': 3, 'VEC4': 4,
+        'MAT2': 4, 'MAT3': 9, 'MAT4': 16
+    };
+    const numComponents = typeToComponents[accessor.type] || 1;
+    const totalFloats = accessor.count * numComponents;
+
+    // If buffer view has byte stride and it differs from tightly packed,
+    // we need to extract data element-by-element
+    const tightStride = numComponents * 4; // 4 bytes per float
+    const byteStride = bufferView.byteStride ?? tightStride;
+
+    if (byteStride === tightStride) {
+        // Tightly packed — can create a direct view
+        return new Float32Array(buffer.arrayBuffer, byteOffset, totalFloats);
+    } else {
+        // Strided — extract element by element
+        const result = new Float32Array(totalFloats);
+        const dataView = new DataView(buffer.arrayBuffer);
+        for (let i = 0; i < accessor.count; i++) {
+            const elemOffset = byteOffset + i * byteStride;
+            for (let c = 0; c < numComponents; c++) {
+                result[i * numComponents + c] = dataView.getFloat32(elemOffset + c * 4, true);
+            }
+        }
+        return result;
+    }
 }
 
 class Texture {
@@ -35,15 +64,55 @@ class Texture {
 }
 
 export class Material {
-    private static nextId = 0;
     readonly id: number;
+    // The variant type of this material (e.g. 'standard', 'unlit', 'glass')
+    type: string = 'standard';
+    
+    // Identifies if this material should be rendered in the Opaque or Cutout pipeline.
+    isOpaque: boolean = true;
 
     materialBindGroup: GPUBindGroup;
 
-    constructor(gltfMaterial: GLTFMaterial, textures: Texture[]) {
-        this.id = Material.nextId++;
+    constructor(materialId: number, gltfMaterial: GLTFMaterial, texturesSRGB: Texture[], texturesLinear: Texture[], defaultTextureSRGB: Texture, defaultTextureLinear: Texture) {
+        this.id = materialId;
+        this.isOpaque = (gltfMaterial.alphaMode !== 'MASK' && gltfMaterial.alphaMode !== 'BLEND');
 
-        const diffuseTexture = textures[gltfMaterial.pbrMetallicRoughness!.baseColorTexture!.index];
+        // BaseColor texture uses sRGB (gamma-encoded color data)
+        const texIndex = gltfMaterial.pbrMetallicRoughness?.baseColorTexture?.index;
+        const diffuseTexture = (texIndex != null && texIndex < texturesSRGB.length) ? texturesSRGB[texIndex] : defaultTextureSRGB;
+
+        // Metallic-roughness texture uses linear (non-color data: G = roughness, B = metallic)
+        const mrTexIndex = gltfMaterial.pbrMetallicRoughness?.metallicRoughnessTexture?.index;
+        const mrTexture = (mrTexIndex != null && mrTexIndex < texturesLinear.length) ? texturesLinear[mrTexIndex] : defaultTextureLinear;
+
+        // Normal texture uses linear (non-color data)
+        const normalTexIndex = (gltfMaterial as any).normalTexture?.index;
+        const normalTexture = (normalTexIndex != null && normalTexIndex < texturesLinear.length) ? texturesLinear[normalTexIndex] : defaultTextureLinear;
+
+        // Extract PBR scalar factors from glTF
+        const roughness = gltfMaterial.pbrMetallicRoughness?.roughnessFactor ?? 1.0;
+        const metallic = gltfMaterial.pbrMetallicRoughness?.metallicFactor ?? 0.0;
+        const baseColorFactor = gltfMaterial.pbrMetallicRoughness?.baseColorFactor ?? [1.0, 1.0, 1.0, 1.0];
+
+        // Flag: does this material have a metallic-roughness texture?
+        const hasMRTexture = (mrTexIndex != null && mrTexIndex < texturesLinear.length) ? 1.0 : 0.0;
+        const hasNormalTexture = (normalTexIndex != null && normalTexIndex < texturesLinear.length) ? 1.0 : 0.0;
+
+
+        // PBR params uniform: 48 bytes (3 vec4f)
+        // vec4f[0]: roughness, metallic, hasMRTexture, hasNormalTexture
+        // vec4f[1]: baseColorFactor
+        // vec4f[2]: reserved
+        const pbrParamsBuffer = device.createBuffer({
+            label: "PBR params uniform",
+            size: 48,
+            usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+        });
+        device.queue.writeBuffer(pbrParamsBuffer, 0, new Float32Array([
+            roughness, metallic, hasMRTexture, hasNormalTexture,
+            baseColorFactor[0], baseColorFactor[1], baseColorFactor[2], baseColorFactor[3],
+            0.0, 0.0, 0.0, 0.0
+        ]));
 
         this.materialBindGroup = device.createBindGroup({
             label: "material bind group",
@@ -56,6 +125,26 @@ export class Material {
                 {
                     binding: 1,
                     resource: diffuseTexture.sampler
+                },
+                {
+                    binding: 2,
+                    resource: { buffer: pbrParamsBuffer }
+                },
+                {
+                    binding: 3,
+                    resource: mrTexture.image.createView()
+                },
+                {
+                    binding: 4,
+                    resource: mrTexture.sampler
+                },
+                {
+                    binding: 5,
+                    resource: normalTexture.image.createView()
+                },
+                {
+                    binding: 6,
+                    resource: normalTexture.sampler
                 }
             ]
         });
@@ -68,6 +157,9 @@ export class Primitive {
     numIndices = -1;
 
     material: Material;
+    
+    cpuPositions?: Float32Array;
+    cpuIndices?: Uint32Array;
 
     constructor(gltfPrim: GLTFMeshPrimitive, gltfWithBuffers: GLTFWithBuffers, material: Material) {
         this.material = material;
@@ -82,7 +174,6 @@ export class Primitive {
             + (indicesBufferView.byteOffset ?? 0)
             + indicesBuffer.byteOffset;
         let indicesArray: Uint32Array;
-        // hardcoding webgl constants, very silly
         switch (indicesDataType) {
             case 0x1403: // UNSIGNED_SHORT
                 indicesArray = Uint32Array.from(
@@ -99,7 +190,13 @@ export class Primitive {
         const normalsArray = getFloatArray(gltfWithBuffers, gltfPrim.attributes.NORMAL);
         const uvsArray = getFloatArray(gltfWithBuffers, gltfPrim.attributes.TEXCOORD_0);
 
-        const numFloatsPerVert = 8;
+        // Load tangent data (vec4f: xyz = tangent direction, w = handedness +1/-1)
+        let tangentsArray: Float32Array | null = null;
+        if (gltfPrim.attributes.TANGENT != null) {
+            tangentsArray = getFloatArray(gltfWithBuffers, gltfPrim.attributes.TANGENT);
+        }
+
+        const numFloatsPerVert = 12; // pos(3) + nor(3) + uv(2) + tangent(4)
         const numVerts = positionsArray.length / 3;
         const vertsArray = new Float32Array(numVerts * numFloatsPerVert);
         for (let vertIdx = 0; vertIdx < numVerts; ++vertIdx) {
@@ -112,6 +209,19 @@ export class Primitive {
             vertsArray[vertStartIdx + 5] = normalsArray[vertIdx * 3 + 2];
             vertsArray[vertStartIdx + 6] = uvsArray[vertIdx * 2];
             vertsArray[vertStartIdx + 7] = uvsArray[vertIdx * 2 + 1];
+            // Tangent (vec4f)
+            if (tangentsArray) {
+                vertsArray[vertStartIdx + 8] = tangentsArray[vertIdx * 4];
+                vertsArray[vertStartIdx + 9] = tangentsArray[vertIdx * 4 + 1];
+                vertsArray[vertStartIdx + 10] = tangentsArray[vertIdx * 4 + 2];
+                vertsArray[vertStartIdx + 11] = tangentsArray[vertIdx * 4 + 3]; // handedness
+            } else {
+                // Default tangent along +X axis with positive handedness
+                vertsArray[vertStartIdx + 8] = 1.0;
+                vertsArray[vertStartIdx + 9] = 0.0;
+                vertsArray[vertStartIdx + 10] = 0.0;
+                vertsArray[vertStartIdx + 11] = 1.0;
+            }
         }
 
         this.indexBuffer = device.createBuffer({
@@ -119,6 +229,7 @@ export class Primitive {
             size: indicesArray.byteLength,
             usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST,
         });
+        // @ts-ignore
         device.queue.writeBuffer(this.indexBuffer, 0, indicesArray);
 
         this.vertexBuffer = device.createBuffer({
@@ -126,9 +237,14 @@ export class Primitive {
             size: vertsArray.byteLength,
             usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
         });
-        device.queue.writeBuffer(this.vertexBuffer, 0, vertsArray);
+        // @ts-ignore
+        device.queue.writeBuffer(this.vertexBuffer, 0, vertsArray as unknown as Float32Array);
 
         this.numIndices = indicesArray.length;
+        
+        // Save for CPU voxelization
+        this.cpuPositions = positionsArray;
+        this.cpuIndices = indicesArray;
     }
 }
 
@@ -137,7 +253,10 @@ export class Mesh {
 
     constructor(gltfMesh: GLTFMesh, gltfWithBuffers: GLTFWithBuffers, sceneMaterials: Material[]) {
         gltfMesh.primitives.forEach((gltfPrim: GLTFMeshPrimitive) => {
-            this.primitives.push(new Primitive(gltfPrim, gltfWithBuffers, sceneMaterials[gltfPrim.material!]));
+            const matIdx = gltfPrim.material ?? 0;
+            if (matIdx < sceneMaterials.length) {
+                this.primitives.push(new Primitive(gltfPrim, gltfWithBuffers, sceneMaterials[matIdx]));
+            }
         });
 
         this.primitives.sort((primA: Primitive, primB: Primitive) => {
@@ -182,7 +301,7 @@ export class Node {
                 usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
             });
 
-            device.queue.writeBuffer(this.modelMatUniformBuffer, 0, this.transform);
+            device.queue.writeBuffer(this.modelMatUniformBuffer as GPUBuffer, 0, this.transform as any);
 
             this.modelBindGroup = device.createBindGroup({
                 label: "model bind group",
@@ -202,7 +321,23 @@ export class Node {
     }
 }
 
-function createTexture(imageBitmap: ImageBitmap): GPUTexture {
+function createTextureSRGB(imageBitmap: ImageBitmap): GPUTexture {
+    let texture = device.createTexture({
+        size: [imageBitmap.width, imageBitmap.height],
+        format: 'rgba8unorm-srgb',
+        usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT
+    });
+
+    device.queue.copyExternalImageToTexture(
+        { source: imageBitmap },
+        { texture: texture },
+        { width: imageBitmap.width, height: imageBitmap.height }
+    );
+
+    return texture;
+}
+
+function createTextureLinear(imageBitmap: ImageBitmap): GPUTexture {
     let texture = device.createTexture({
         size: [imageBitmap.width, imageBitmap.height],
         format: 'rgba8unorm',
@@ -218,7 +353,7 @@ function createTexture(imageBitmap: ImageBitmap): GPUTexture {
     return texture;
 }
 
-function convertWrapModeEnum(wrapMode: number): GPUAddressMode {
+function convertWrapModeEnum(wrapMode: number | undefined): GPUAddressMode {
     switch (wrapMode) {
         case 0x2901: // REPEAT
             return 'repeat';
@@ -227,7 +362,7 @@ function convertWrapModeEnum(wrapMode: number): GPUAddressMode {
         case 0x8370: // MIRRORED_REPEAT
             return 'mirror-repeat';
         default:
-            throw new Error(`unsupported wrap mode: 0x${wrapMode.toString(16)}`);
+            return 'repeat'; // default fallback
     }
 }
 
@@ -239,18 +374,14 @@ function createSampler(gltfSampler: GLTFSampler): GPUSampler {
             samplerDescriptor.magFilter = 'nearest';
             break;
         case 0x2601: // LINEAR
+        default:
             samplerDescriptor.magFilter = 'linear';
             break;
-        default:
-            throw new Error(`unsupported magFilter: 0x${gltfSampler.magFilter!.toString(16)}`);
     }
 
     switch (gltfSampler.minFilter) {
         case 0x2600: // NEAREST
             samplerDescriptor.minFilter = 'nearest';
-            break;
-        case 0x2601: // LINEAR
-            samplerDescriptor.minFilter = 'linear';
             break;
         case 0x2700: // NEAREST_MIPMAP_NEAREST
             samplerDescriptor.minFilter = 'nearest';
@@ -268,48 +399,183 @@ function createSampler(gltfSampler: GLTFSampler): GPUSampler {
             samplerDescriptor.minFilter = 'linear';
             samplerDescriptor.mipmapFilter = 'linear';
             break;
+        case 0x2601: // LINEAR
         default:
-            throw new Error(`unsupported minFilter: 0x${gltfSampler.minFilter!.toString(16)}`);
+            samplerDescriptor.minFilter = 'linear';
+            break;
     }
 
-    samplerDescriptor.addressModeU = convertWrapModeEnum(gltfSampler.wrapS!);
-    samplerDescriptor.addressModeV = convertWrapModeEnum(gltfSampler.wrapT!);
+    samplerDescriptor.addressModeU = convertWrapModeEnum(gltfSampler.wrapS);
+    samplerDescriptor.addressModeV = convertWrapModeEnum(gltfSampler.wrapT);
 
     return device.createSampler(samplerDescriptor);
 }
 
 export class Scene {
     private root: Node = new Node();
+    
+    // Coarse Scene Voxel Grid for Ray Tracing
+    public voxelGrid!: GPUTexture;
+    public voxelGridView!: GPUTextureView;
+    public readonly voxelGridSize = 128; // 128x128x128
+    public readonly voxelBoundsMin = [-15, 0, -10];
+    public readonly voxelBoundsMax = [15, 15, 10];
+    
+    // BVH for Surfel GI & DDGI Ray Tracing
+    public bvhData!: BVHData;
+    public globalMaterialBuffer!: GPUBuffer;
 
     constructor() {
         this.root.setName("root");
     }
 
+    async loadGltfBuffer(buffer: ArrayBuffer) {
+        const gltfWithBuffers = await parse(buffer, GLTFLoader) as unknown as GLTFWithBuffers;
+        return this.processGltf(gltfWithBuffers);
+    }
+
     async loadGltf(filePath: string) {
         const gltfWithBuffers = await load(filePath) as GLTFWithBuffers;
+        return this.processGltf(gltfWithBuffers);
+    }
+
+    private processGltf(gltfWithBuffers: GLTFWithBuffers) {
         const gltf = gltfWithBuffers.json;
 
-        let sceneTextures: Texture[] = [];
+        // Create default white 1x1 textures (sRGB for baseColor, linear for MR)
+        const defaultGpuTexSRGB = device.createTexture({
+            size: [1, 1],
+            format: 'rgba8unorm-srgb',
+            usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT,
+        });
+        device.queue.writeTexture(
+            { texture: defaultGpuTexSRGB },
+            new Uint8Array([255, 255, 255, 255]),
+            { bytesPerRow: 4 },
+            [1, 1]
+        );
+        const defaultGpuTexLinear = device.createTexture({
+            size: [1, 1],
+            format: 'rgba8unorm',
+            usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT,
+        });
+        device.queue.writeTexture(
+            { texture: defaultGpuTexLinear },
+            new Uint8Array([255, 255, 255, 255]),
+            { bytesPerRow: 4 },
+            [1, 1]
+        );
+        const defaultSampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
+        const defaultTextureSRGB = new Texture(defaultGpuTexSRGB, defaultSampler);
+        const defaultTextureLinear = new Texture(defaultGpuTexLinear, defaultSampler);
+
+        // Build sRGB and linear image arrays from all images
+        let sceneTexturesSRGB: Texture[] = [];  // for baseColor (sRGB encoded)
+        let sceneTexturesLinear: Texture[] = []; // for metallic-roughness (linear data)
         {
-            let sceneImages: GPUTexture[] = [];
-            for (let gltfImage of gltfWithBuffers.images!) {
-                sceneImages.push(createTexture(gltfImage as ImageBitmap))
+            let sceneImagesSRGB: GPUTexture[] = [];
+            let sceneImagesLinear: GPUTexture[] = [];
+            if (gltfWithBuffers.images) {
+                for (let gltfImage of gltfWithBuffers.images) {
+                    sceneImagesSRGB.push(createTextureSRGB(gltfImage as ImageBitmap));
+                    sceneImagesLinear.push(createTextureLinear(gltfImage as ImageBitmap));
+                }
             }
 
             let sceneSamplers: GPUSampler[] = [];
-            for (let gltfSampler of gltf.samplers!) {
-                sceneSamplers.push(createSampler(gltfSampler));
+            if (gltf.samplers) {
+                for (let gltfSampler of gltf.samplers) {
+                    sceneSamplers.push(createSampler(gltfSampler));
+                }
             }
 
-            for (let gltfTexture of gltf.textures!) {
-                sceneTextures.push(new Texture(sceneImages[gltfTexture.source!], sceneSamplers[gltfTexture.sampler!]));
+            if (gltf.textures) {
+                for (let gltfTexture of gltf.textures) {
+                    const smp = (gltfTexture.sampler != null && gltfTexture.sampler < sceneSamplers.length) ? sceneSamplers[gltfTexture.sampler] : defaultSampler;
+                    const imgSRGB = (gltfTexture.source != null) ? sceneImagesSRGB[gltfTexture.source] : defaultGpuTexSRGB;
+                    const imgLinear = (gltfTexture.source != null) ? sceneImagesLinear[gltfTexture.source] : defaultGpuTexLinear;
+                    sceneTexturesSRGB.push(new Texture(imgSRGB, smp));
+                    sceneTexturesLinear.push(new Texture(imgLinear, smp));
+                }
             }
         }
 
         let sceneMaterials: Material[] = [];
-        for (let gltfMaterial of gltf.materials!) {
-            sceneMaterials.push(new Material(gltfMaterial, sceneTextures));
+        let materialDataArray: Float32Array = new Float32Array(Math.max(1, (gltf.materials?.length ?? 0)) * 20); // 20 floats per material (80 bytes)
+        let defaultBaseColor = [1.0, 1.0, 1.0, 1.0];
+        let defaultRoughness = 1.0;
+        let defaultMetallic = 0.0;
+
+        if (gltf.materials) {
+            for (let i = 0; i < gltf.materials.length; i++) {
+                let gltfMaterial = gltf.materials[i];
+                let currentMat = new Material(i, gltfMaterial, sceneTexturesSRGB, sceneTexturesLinear, defaultTextureSRGB, defaultTextureLinear);
+                // TEST: Assign the 'unlit' variant to the Lion
+                if (gltfMaterial.name && gltfMaterial.name.toLowerCase().includes("lion")) {
+                    currentMat.type = "unlit";
+                }
+                sceneMaterials.push(currentMat);
+                
+                // Pack for global materials buffer (20 floats)
+                let baseColorFactor = gltfMaterial.pbrMetallicRoughness?.baseColorFactor ?? defaultBaseColor;
+                let roughness = gltfMaterial.pbrMetallicRoughness?.roughnessFactor ?? defaultRoughness;
+                let metallic = gltfMaterial.pbrMetallicRoughness?.metallicFactor ?? defaultMetallic;
+
+                // Extra properties
+                let transmissionExt = (gltfMaterial as any).extensions?.KHR_materials_transmission;
+                let transmission = transmissionExt?.transmissionFactor ?? 0.0;
+
+                let iorExt = (gltfMaterial as any).extensions?.KHR_materials_ior;
+                let ior = iorExt?.ior ?? 1.5;
+
+                let emissiveFactor = (gltfMaterial as any).emissiveFactor ?? [0.0, 0.0, 0.0];
+                let emissiveExt = (gltfMaterial as any).extensions?.KHR_materials_emissive_strength;
+                let emissiveStrength = emissiveExt?.emissiveStrength ?? 1.0;
+
+                let texLayer = -1; // No texture layer lookup in the old scene path
+                const base = i * 20;
+
+                // r0: albedo.rgb, alpha
+                materialDataArray[base + 0] = baseColorFactor[0] ?? 1.0;
+                materialDataArray[base + 1] = baseColorFactor[1] ?? 1.0;
+                materialDataArray[base + 2] = baseColorFactor[2] ?? 1.0;
+                materialDataArray[base + 3] = baseColorFactor[3] ?? 1.0;
+
+                // r1: roughness, metallic, tex_layer, transmission
+                materialDataArray[base + 4] = roughness;
+                materialDataArray[base + 5] = metallic;
+                new Int32Array(materialDataArray.buffer, (base + 6) * 4, 1)[0] = texLayer;
+                materialDataArray[base + 7] = transmission;
+
+                // r2: ior, emissive.rgb
+                materialDataArray[base + 8] = ior;
+                materialDataArray[base + 9] = emissiveFactor[0] * emissiveStrength;
+                materialDataArray[base + 10] = emissiveFactor[1] * emissiveStrength;
+                materialDataArray[base + 11] = emissiveFactor[2] * emissiveStrength;
+
+                // r3: normal_tex_layer, mr_tex_layer, alpha_cutoff, alpha_mode
+                new Int32Array(materialDataArray.buffer, (base + 12) * 4, 1)[0] = -1;
+                new Int32Array(materialDataArray.buffer, (base + 13) * 4, 1)[0] = -1;
+                materialDataArray[base + 14] = gltfMaterial.alphaCutoff ?? 0.5;
+                let alphaModeEnum = 0; // OPAQUE
+                if (gltfMaterial.alphaMode === "MASK") alphaModeEnum = 1;
+                else if (gltfMaterial.alphaMode === "BLEND") alphaModeEnum = 2;
+                materialDataArray[base + 15] = alphaModeEnum;
+
+                // r4: emissive_tex_layer, pad, pad, pad
+                new Int32Array(materialDataArray.buffer, (base + 16) * 4, 1)[0] = -1;
+                materialDataArray[base + 17] = 0.0;
+                materialDataArray[base + 18] = 0.0;
+                materialDataArray[base + 19] = 0.0;
+            }
         }
+
+        this.globalMaterialBuffer = device.createBuffer({
+            label: "Global Material Buffer",
+            size: materialDataArray.byteLength,
+            usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+        });
+        device.queue.writeBuffer(this.globalMaterialBuffer, 0, materialDataArray as any);
 
         let sceneMeshes: Mesh[] = [];
         for (let gltfMesh of gltf.meshes!) {
@@ -362,10 +628,131 @@ export class Scene {
         }
 
         sceneRoot.propagateTransformations();
+        
+        // [LEGACY] BVH and voxel building moved to engine/GLTFLoader.ts
+        // this.bvhData = buildBVHFromScene(this.root);
+        // this.buildVoxelGrid();
+    }
+    
+    // @ts-ignore — Legacy dead code, kept for reference
+    private _buildVoxelGrid() {
+        const size = this.voxelGridSize;
+        const totalVoxels = size * size * size;
+        const voxelData = new Uint8Array(totalVoxels * 4); // RGBA8Unorm
+        voxelData.fill(0);
+        
+        const minX = this.voxelBoundsMin[0], minY = this.voxelBoundsMin[1], minZ = this.voxelBoundsMin[2];
+        const maxX = this.voxelBoundsMax[0], maxY = this.voxelBoundsMax[1], maxZ = this.voxelBoundsMax[2];
+        
+        console.log(`Building Voxel Grid (${size}^3) on CPU...`);
+        let nodes = [this.root];
+        while (nodes.length > 0) {
+            let node = nodes.pop()!;
+            if (node.mesh) {
+                for (let prim of node.mesh.primitives) {
+                    if (!prim.cpuPositions || !prim.cpuIndices) continue;
+                    
+                    const pos = prim.cpuPositions;
+                    const ind = prim.cpuIndices;
+                    const mat = node.transform;
+                    
+                    for (let i = 0; i < prim.numIndices; i += 3) {
+                        const i0 = ind[i] * 3, i1 = ind[i+1] * 3, i2 = ind[i+2] * 3;
+                        
+                        const v0x = pos[i0]*mat[0] + pos[i0+1]*mat[4] + pos[i0+2]*mat[8] + mat[12];
+                        const v0y = pos[i0]*mat[1] + pos[i0+1]*mat[5] + pos[i0+2]*mat[9] + mat[13];
+                        const v0z = pos[i0]*mat[2] + pos[i0+1]*mat[6] + pos[i0+2]*mat[10] + mat[14];
+                        
+                        const v1x = pos[i1]*mat[0] + pos[i1+1]*mat[4] + pos[i1+2]*mat[8] + mat[12];
+                        const v1y = pos[i1]*mat[1] + pos[i1+1]*mat[5] + pos[i1+2]*mat[9] + mat[13];
+                        const v1z = pos[i1]*mat[2] + pos[i1+1]*mat[6] + pos[i1+2]*mat[10] + mat[14];
+                        
+                        const v2x = pos[i2]*mat[0] + pos[i2+1]*mat[4] + pos[i2+2]*mat[8] + mat[12];
+                        const v2y = pos[i2]*mat[1] + pos[i2+1]*mat[5] + pos[i2+2]*mat[9] + mat[13];
+                        const v2z = pos[i2]*mat[2] + pos[i2+1]*mat[6] + pos[i2+2]*mat[10] + mat[14];
+                        
+                        // Compute geometric normal
+                        let nx = (v1y - v0y)*(v2z - v0z) - (v1z - v0z)*(v2y - v0y);
+                        let ny = (v1z - v0z)*(v2x - v0x) - (v1x - v0x)*(v2z - v0z);
+                        let nz = (v1x - v0x)*(v2y - v0y) - (v1y - v0y)*(v2x - v0x);
+                        const nLen = Math.sqrt(nx*nx + ny*ny + nz*nz);
+                        if (nLen > 0) { nx /= nLen; ny /= nLen; nz /= nLen; }
+                        else { nx = 0; ny = 1; nz = 0; }
+                        
+                        const r = Math.floor((nx * 0.5 + 0.5) * 255);
+                        const g = Math.floor((ny * 0.5 + 0.5) * 255);
+                        const b = Math.floor((nz * 0.5 + 0.5) * 255);
+                        const a = 255;
+                        
+                        const dx = (maxX - minX) / size;
+                        const dy = (maxY - minY) / size;
+                        const dz = (maxZ - minZ) / size;
+                        const voxelDiag = Math.sqrt(dx*dx + dy*dy + dz*dz);
+                        
+                        const len1 = Math.sqrt((v1x-v0x)**2 + (v1y-v0y)**2 + (v1z-v0z)**2);
+                        const len2 = Math.sqrt((v2x-v0x)**2 + (v2y-v0y)**2 + (v2z-v0z)**2);
+                        const len3 = Math.sqrt((v2x-v1x)**2 + (v2y-v1y)**2 + (v2z-v1z)**2);
+                        const maxEdge = Math.max(len1, len2, len3);
+                        
+                        const steps = Math.max(1, Math.ceil(maxEdge / (voxelDiag * 0.5)));
+                        
+                        for (let s1 = 0; s1 <= steps; s1++) {
+                            const u = s1 / steps;
+                            for (let s2 = 0; s2 <= steps - s1; s2++) {
+                                const v = s2 / steps;
+                                const w = Math.max(0, 1.0 - u - v);
+                                
+                                const px = v0x*u + v1x*v + v2x*w;
+                                const py = v0y*u + v1y*v + v2y*w;
+                                const pz = v0z*u + v1z*v + v2z*w;
+                                
+                                const vx = Math.floor((px - minX) / dx);
+                                const vy = Math.floor((py - minY) / dy);
+                                const vz = Math.floor((pz - minZ) / dz);
+                                
+                                if (vx >= 0 && vx < size && vy >= 0 && vy < size && vz >= 0 && vz < size) {
+                                    const idx = (vz * size * size + vy * size + vx) * 4;
+                                    voxelData[idx] = r;
+                                    voxelData[idx+1] = g;
+                                    voxelData[idx+2] = b;
+                                    voxelData[idx+3] = a;
+                                }
+                            }
+                        }
+                    }
+                    
+                    // Free CPU memory
+                    prim.cpuPositions = undefined;
+                    prim.cpuIndices = undefined;
+                }
+            }
+            for (let child of node.children) {
+                nodes.push(child);
+            }
+        }
+        
+        console.log("CPU Voxelization Complete.");
+        
+        this.voxelGrid = device.createTexture({
+            label: "World Space Voxel Grid",
+            size: [size, size, size],
+            format: 'rgba8unorm',
+            dimension: '3d',
+            usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+        });
+        
+        device.queue.writeTexture(
+            { texture: this.voxelGrid },
+            voxelData,
+            { bytesPerRow: size * 4, rowsPerImage: size },
+            [size, size, size]
+        );
+        
+        this.voxelGridView = this.voxelGrid.createView({ dimension: '3d' });
     }
 
     iterate(nodeFunction: (node: Node) => void, materialFunction: (material: Material) => void,
-        primFunction: (primitive: Primitive) => void) {
+        primFunction: (primitive: Primitive) => void, opaqueFilter: boolean | null = null) {
         let nodes = [this.root];
 
         let lastMaterialId: number | undefined = undefined;
@@ -376,6 +763,8 @@ export class Scene {
                 nodeFunction(node);
 
                 for (let primitive of node.mesh.primitives) {
+                    if (opaqueFilter !== null && primitive.material.isOpaque !== opaqueFilter) continue;
+
                     if (primitive.material.id != lastMaterialId) {
                         materialFunction(primitive.material);
                         lastMaterialId = primitive.material.id;

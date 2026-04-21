@@ -1,3 +1,5 @@
+const isMobileDevice = /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+
 import { vec3 } from "wgpu-matrix";
 import { device } from "../renderer";
 
@@ -13,8 +15,9 @@ function hueToRgb(h: number) {
 export class Lights {
     private camera: Camera;
 
-    numLights = 500;
-    static readonly maxNumLights = 5000;
+    numLights = isMobileDevice ? 50 : 500;
+    
+    static readonly maxNumLights = 10000;
     static readonly numFloatsPerLight = 8; // vec3f is aligned at 16 byte boundaries
 
     static readonly lightIntensity = 0.1;
@@ -32,6 +35,7 @@ export class Lights {
 
     constructor(camera: Camera) {
         this.camera = camera;
+        void this.camera; // prevent warning
 
         this.lightSetStorageBuffer = device.createBuffer({
             label: "lights",
@@ -111,18 +115,24 @@ export class Lights {
     }
 
     doLightClustering(encoder: GPUCommandEncoder) {
+        void encoder;
         // TODO-2: run the light clustering compute pass(es) here
         // implementing clustering here allows for reusing the code in both Forward+ and Clustered Deferred
     }
 
+    private timeData = new Float32Array(1); // Pre-allocated to avoid per-frame GC
+
     // CHECKITOUT: this is where the light movement compute shader is dispatched from the host
     onFrame(time: number) {
-        device.queue.writeBuffer(this.timeUniformBuffer, 0, new Float32Array([time]));
+        if (this.numLights === 0) return;
+
+        this.timeData[0] = time;
+        device.queue.writeBuffer(this.timeUniformBuffer, 0, this.timeData);
 
         // not using same encoder as render pass so this doesn't interfere with measuring actual rendering performance
-        const encoder = device.createCommandEncoder();
+        const encoder = device.createCommandEncoder({ label: "Move Lights Command Encoder" });
 
-        const computePass = encoder.beginComputePass();
+        const computePass = encoder.beginComputePass({ label: "Move Lights Compute Pass" });
         computePass.setPipeline(this.moveLightsComputePipeline);
 
         computePass.setBindGroup(0, this.moveLightsComputeBindGroup);

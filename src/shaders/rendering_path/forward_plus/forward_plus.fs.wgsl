@@ -1,0 +1,190 @@
+@group(${bindGroup_scene}) @binding(0) var<uniform> camera: CameraUniforms;
+@group(${bindGroup_scene}) @binding(1) var<storage, read> lightSet: LightSet;
+@group(${bindGroup_scene}) @binding(2) var<storage, read> tileOffsets: array<TileMeta>;
+@group(${bindGroup_scene}) @binding(3) var<storage, read> globalLightIndices: LightIndexListReadOnly;
+@group(${bindGroup_scene}) @binding(4) var<uniform> clusterSet: ClusterSet;
+@group(${bindGroup_scene}) @binding(5) var irradianceMap: texture_cube<f32>;
+@group(${bindGroup_scene}) @binding(6) var prefilteredMap: texture_cube<f32>;
+@group(${bindGroup_scene}) @binding(7) var brdfLut: texture_2d<f32>;
+@group(${bindGroup_scene}) @binding(8) var iblSampler: sampler;
+@group(3) @binding(0) var ddgiIrradianceAtlas: texture_2d<f32>;
+@group(3) @binding(1) var ddgiVisibilityAtlas: texture_2d<f32>;
+@group(3) @binding(2) var<uniform> ddgiParams: DDGIUniforms;
+@group(3) @binding(3) var ddgiSampler: sampler;
+
+@group(3) @binding(4) var rcIrradianceAtlas: texture_2d<f32>;
+@group(3) @binding(5) var<uniform> rcParams: RCUniforms;
+@group(3) @binding(6) var rcSampler: sampler;
+@group(3) @binding(7) var<storage, read> ddgiProbeData: array<vec4f>;
+@group(${bindGroup_scene}) @binding(9) var<uniform> sunLight: SunLight;
+// VSM bindings
+@group(${bindGroup_scene}) @binding(10) var vsmPhysAtlas: texture_depth_2d;
+@group(${bindGroup_scene}) @binding(11) var vsmShadowSampler: sampler_comparison;
+@group(${bindGroup_scene}) @binding(12) var<storage, read> vsmPageTable: array<u32>;
+@group(${bindGroup_scene}) @binding(13) var<uniform> vsmUniforms: VSMUniforms;
+// NRC bindings
+@group(${bindGroup_scene}) @binding(14) var nrcInferenceTex: texture_2d<f32>;
+@group(${bindGroup_scene}) @binding(15) var<uniform> nrcParams: NRCUniforms;
+@group(${bindGroup_scene}) @binding(16) var gBufferPosition: texture_2d<f32>;
+@group(${bindGroup_scene}) @binding(17) var gBufferNormal: texture_2d<f32>;
+@group(${bindGroup_scene}) @binding(18) var gBufferAlbedo: texture_2d<f32>;
+@group(${bindGroup_scene}) @binding(19) var surfelIrradianceTex: texture_2d<f32>;
+@group(${bindGroup_scene}) @binding(20) var<uniform> surfelParams: vec4f;
+@group(${bindGroup_scene}) @binding(21) var ssaoTex: texture_2d<f32>;
+
+
+
+struct FragmentInput
+{
+    @builtin(position) fragcoord: vec4f,
+    @location(0) pos_world: vec3f,
+    @location(1) nor_world: vec3f,
+    @location(2) uv: vec2f,
+    @location(3) tangent_world: vec4f
+}
+
+
+
+@fragment
+fn main(in: FragmentInput) -> @location(0) vec4f
+{
+    let surf = evaluateMaterial(in.uv, in.nor_world, in.tangent_world);
+    if (surf.alpha < 0.5f) {
+        discard;
+    }
+
+    let albedo = surf.albedo;
+    var roughness = surf.roughness;
+    var metallic = surf.metallic;
+    
+    let ssao_val = textureLoad(ssaoTex, vec2i(in.fragcoord.xy), 0).r;
+    var ao = ssao_val;
+
+    var N = surf.N;
+    let vertexNormal = normalize(in.nor_world); // save for debug
+
+    let V = normalize(camera.camera_pos.xyz - in.pos_world);
+
+    // ---- Cluster lookup ----
+    let cluster_index = getClusterIndex(in.fragcoord.xy, in.pos_world, camera, clusterSet);
+
+    let lightmeta = tileOffsets[cluster_index];
+    let offset = lightmeta.offset;
+    let count = lightmeta.count;
+
+    // ---- Direct lighting (PBR Cook-Torrance) ----
+    var Lo = vec3f(0.0);
+    for (var i = 0u; i < count; i += 1u) {
+        let light_idx = globalLightIndices.indices[offset + i];
+        let light = lightSet.lights[light_idx];
+        Lo += calculateLightContribPBR(light, in.pos_world, N, V, albedo, metallic, roughness);
+    }
+
+    // Sun/directional light with VSM shadow
+    let shadow = calculateShadowVSM(vsmPhysAtlas, vsmUniforms, sunLight, in.pos_world, N);
+    Lo += calculateSunLightPBR(sunLight, in.pos_world, N, V, albedo, metallic, roughness, shadow);
+
+    // ---- IBL Ambient (shared split-sum) ----
+    let ibl = computeIBL(N, V, albedo, metallic, roughness);
+
+    // Build ambient: scale IBL independently from DDGI/RC
+    var diffuseAmbient = vec3f(0.0);
+    if (ddgiParams.ddgi_enabled.x > 0.5) {
+        let ddgi_totalIrr = evaluateDDGI(in.pos_world, N, V, ddgiParams, ddgiIrradianceAtlas, ddgiVisibilityAtlas, ddgiSampler);
+        
+        let ddgiDebugMode = i32(ddgiParams.ddgi_enabled.y + 0.5);
+        if (ddgiDebugMode == 1 || ddgiDebugMode == 2) {
+            let uv = in.fragcoord.xy / vec2f(f32(clusterSet.screen_width), f32(clusterSet.screen_height));
+            if (uv.x > 0.6 && uv.y < 0.4) {
+                let atlasUV = vec2f((uv.x - 0.6) / 0.4, uv.y / 0.4);
+                if (ddgiDebugMode == 1) {
+                    let atlasColor = textureSampleLevel(ddgiIrradianceAtlas, ddgiSampler, atlasUV, 0.0).rgb;
+                    return vec4f(atlasColor * 2.0, 1.0);
+                } else {
+                    let atlasDist = textureSampleLevel(ddgiVisibilityAtlas, ddgiSampler, atlasUV, 0.0).rg;
+                    let max_dist = max(ddgiParams.grid_spacing.x, max(ddgiParams.grid_spacing.y, ddgiParams.grid_spacing.z)) * 4.0;
+                    return vec4f(atlasDist.x/max_dist, atlasDist.y/(max_dist*max_dist), 0.0, 1.0);
+                }
+            }
+        }
+        
+        diffuseAmbient = ddgi_totalIrr * albedo;
+    } else if (rcParams.params.w > 0.5) {
+        let rc_totalIrr = evaluateRCProbes(in.pos_world, N, V, rcParams, rcIrradianceAtlas, rcSampler);
+
+        let rcDebugMode = i32(rcParams.debug.x);
+        if (rcDebugMode == 1) {
+            return vec4f(rc_totalIrr * rcParams.params.y, 1.0);
+        } else if (rcDebugMode == 2) {
+            let uv = in.fragcoord.xy / vec2f(f32(clusterSet.screen_width), f32(clusterSet.screen_height));
+            if (uv.x > 0.6 && uv.y < 0.4) {
+                let atlasUV = vec2f((uv.x - 0.6) / 0.4, uv.y / 0.4);
+                let atlasColor = textureSampleLevel(rcIrradianceAtlas, rcSampler, atlasUV, 0.0).rgb;
+                return vec4f(atlasColor * 2.0, 1.0);
+            }
+        }
+
+        diffuseAmbient = rc_totalIrr * albedo;
+    } else if (nrcParams.scene_min.w > 0.5) {
+        // NRC mode: sample the neural radiance cache inference texture
+        let screenUV = in.fragcoord.xy / vec2f(nrcParams.screen_dims.x, nrcParams.screen_dims.y);
+        let nrcIrradiance = evaluateNRC(screenUV, nrcInferenceTex);
+        // NRC provides cached irradiance; apply albedo modulation
+        let nrcBounce = nrcIrradiance * albedo;
+        let iblFloor2 = ibl.iblIrradiance * albedo * 0.15;
+        diffuseAmbient = max(nrcBounce, iblFloor2);
+    } else if (surfelParams.x > 0.5) {
+        // Surfel GI mode
+        let screenUV = in.fragcoord.xy / vec2f(f32(clusterSet.screen_width), f32(clusterSet.screen_height));
+        let surfelIrradiance = evaluateSurfel(screenUV, surfelIrradianceTex);
+        
+        if (surfelParams.z > 0.5) {
+            // DEBUG MODE: Return irradiance directly
+            if (length(surfelIrradiance) > 0.001) {
+                return vec4f(surfelIrradiance * 1.5, 1.0);
+            } else {
+                return vec4f(0.0, 0.0, 0.0, 1.0);
+            }
+        }
+        
+        let surfelBounce = surfelIrradiance * albedo * surfelParams.y; // apply intensity
+        diffuseAmbient = surfelBounce; // Completely replace IBL ambient to clearly see the real GI
+    } else {
+        // No DDGI/NRC/Surfel: use IBL irradiance with moderate scaling
+        diffuseAmbient = ibl.iblIrradiance * albedo * 1.0;
+    }
+
+    // ---- NRC Debug Visualization ----
+    if (nrcParams.scene_min.w > 0.5) {
+        let nrcDebugMode = i32(nrcParams.scene_max.w);
+        if (nrcDebugMode == 1) {
+            // Mode 1: Raw Inference (amplified for visibility)
+            let screenUV = in.fragcoord.xy / vec2f(nrcParams.screen_dims.x, nrcParams.screen_dims.y);
+            let nrcTexSize = textureDimensions(nrcInferenceTex);
+            let nrcCoord = vec2i(i32(screenUV.x * f32(nrcTexSize.x)), i32(screenUV.y * f32(nrcTexSize.y)));
+            let nrcIrradiance = textureLoad(nrcInferenceTex, nrcCoord, 0).rgb;
+            return vec4f(nrcIrradiance * 3.0, 1.0);
+        }
+        if (nrcDebugMode == 2) {
+            // Mode 2: HDR Mapped
+            let screenUV = in.fragcoord.xy / vec2f(nrcParams.screen_dims.x, nrcParams.screen_dims.y);
+            let nrcTexSize = textureDimensions(nrcInferenceTex);
+            let nrcCoord = vec2i(i32(screenUV.x * f32(nrcTexSize.x)), i32(screenUV.y * f32(nrcTexSize.y)));
+            let nrcIrradiance = textureLoad(nrcInferenceTex, nrcCoord, 0).rgb;
+            let mapped = nrcIrradiance / (nrcIrradiance + vec3f(1.0));
+            return vec4f(pow(mapped, vec3f(1.0/2.2)), 1.0);
+        }
+    }
+
+    // Composite and tone map (shared)
+    let isGIActive = ddgiParams.ddgi_enabled.x > 0.5 || rcParams.params.w > 0.5;
+    let corrected = compositeAndTonemap(Lo, ibl.kD, diffuseAmbient, ibl.specularIBL, ao, surf.emissive, isGIActive);
+
+    // Detect NaN
+    if (corrected.x != corrected.x || corrected.y != corrected.y || corrected.z != corrected.z) {
+        return vec4f(1.0, 0.0, 0.0, 1.0);
+    }
+
+    return vec4f(corrected, 1.0);
+}
+
