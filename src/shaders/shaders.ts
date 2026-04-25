@@ -27,9 +27,22 @@ export const constants = {
     bindGroup_scene: 0,
     bindGroup_model: 1,
     bindGroup_material: 2,
-
     moveLightsWorkgroupSize: 128,
 
+    clusterLightsWorkgroupX: 16,
+    clusterLightsWorkgroupY: 8,
+    clusterLightsWorkgroupZ: 2,
+
+    numSlices: 32,
+    sliceLength: 1,
+    tileSize: 256,
+    maxLightsPerCluster: 1024,
+
+    performanceTesting: false,
+
+    near: 0.1,
+    far: 5000,
+    
     lightRadius: 2
 };
 

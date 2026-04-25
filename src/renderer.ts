@@ -2,6 +2,7 @@ import { Scene } from './stage/scene';
 import { Lights } from './stage/lights';
 import { Camera } from './stage/camera';
 import { Stage } from './stage/stage';
+import * as shaders from './shaders/shaders';
 
 export var canvas: HTMLCanvasElement;
 export var canvasFormat: GPUTextureFormat;
@@ -127,7 +128,7 @@ export abstract class Renderer {
     protected abstract draw(): void;
 
     // CHECKITOUT: this is the main rendering loop
-    private onFrame(time: number) {
+    private async onFrame(time: number) {
         if (this.prevTime == 0) {
             this.prevTime = time;
         }
@@ -139,6 +140,11 @@ export abstract class Renderer {
         this.stats.begin();
 
         this.draw();
+        
+        if (shaders.constants.performanceTesting)
+        {
+            await device.queue.onSubmittedWorkDone();
+        }
 
         this.stats.end();
 
