@@ -11,8 +11,7 @@ WebGL Forward+ and Clustered Deferred Shading
 
 ### Live Demo
 
-[Demo Link](https://luoluobuli.github.io/CIS565-Project4-WebGPU-Forward-Plus-and-Clustered-Deferred)
-
+[Demo Link](https://luoluobuli.github.io/WebGPU-Forward-Plus-and-Clustered-Deferred/)
 
 ### Demo Video/GIF
 
