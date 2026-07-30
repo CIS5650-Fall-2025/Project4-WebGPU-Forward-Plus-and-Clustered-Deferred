@@ -27,10 +27,23 @@ export const constants = {
     bindGroup_scene: 0,
     bindGroup_model: 1,
     bindGroup_material: 2,
+    bindGroup_second: 3,
 
     moveLightsWorkgroupSize: 128,
-
-    lightRadius: 2
+    clustersWorkgroupX: 8, // cap 8*4*8 = 256
+    clustersWorkgroupY: 4,
+    clustersWorkgroupZ: 8,
+    clustersDivX: 16,
+    clustersDivY: 8,
+    clustersDivZ: 32,
+    maxLightsPerCluster: 2047, // TODO do I actually want 1 less than multiple given have integer too?
+    // TODO figure out proper numbers for these I think.
+    // for 5000 lights 512 lights per cluster does cause some artifacts in particular areas so can notice when lighting really dense; upping causes worse performance some though of course
+    // still better than naive for 5000 lights though even with 1024
+    
+    
+    
+    lightRadius: 2 // can't be recognized by githup deploy for some reason /shrug
 };
 
 // =================================
