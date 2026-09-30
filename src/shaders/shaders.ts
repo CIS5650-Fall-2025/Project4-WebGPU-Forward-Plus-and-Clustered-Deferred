@@ -30,13 +30,22 @@ export const constants = {
 
     moveLightsWorkgroupSize: 128,
 
-    lightRadius: 2
+    lightRadius: 2,
+
+    // Clustering constants
+    clusterWidth: 16,
+    clusterHeight: 9,
+    clusterDepth: 24,
+    maxLightsPerCluster: 1500,
+    clusteringWorkgroupSize: 6
 };
 
 // =================================
 
+// Substitutes ${name} with constants[name]. Not done with eval: Rollup tree-shakes object properties that are only
+// referenced from inside an eval'd string, which silently turned e.g. ${lightRadius} into "undefined" in production builds.
 function evalShaderRaw(raw: string) {
-    return eval('`' + raw.replaceAll('${', '${constants.') + '`');
+    return raw.replace(/\$\{(\w+)\}/g, (_, name: string) => String(constants[name as keyof typeof constants]));
 }
 
 const commonSrc: string = evalShaderRaw(commonRaw);
